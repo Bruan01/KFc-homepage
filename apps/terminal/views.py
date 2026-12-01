@@ -488,6 +488,58 @@ def firmware_latest(request):
 
 
 @csrf_exempt
+@require_POST
+@require_device
+def notifications_read(request):
+    """设备侧把通知标记成已读。
+
+    在这之前红点只能在网页上清掉，而红点恰恰是这块屏最显眼的东西——
+    设备能看见"有 3 条没读"，却没法把它消掉，等于把用户往电脑前赶。
+
+    两条硬边界：
+
+    1. **只动本设备绑定账号的通知**。`recipient=device.user` 是唯一的入口，
+       传什么 id 进来都只在这个集合里匹配。跨用户标记在这条链路上不存在，
+       不是靠"id 猜不到"，而是根本没有那个分支。
+    2. **必须显式说清要清什么**。空 body 不清任何东西，返回 400。默认全清
+       是很危险的手感：一次误发的空请求会把所有未读吃掉，而红点是用户
+       唯一的"有新东西"信号，清掉之后不会自己回来。
+
+    私信合并组的行为照抄网页版 `mark_read`：合并后的私信只在列表里露出一行，
+    只清最新那条，剩下的会在下一次同步里变回红色——看起来像没生效。
+    """
+    device = request.terminal_device
+    body, err = _body(request)
+    if err is not None:
+        return err
+    if not isinstance(body, dict):
+        return json_error("invalid json")
+
+    raw_ids = body.get("ids") or []
+    if not isinstance(raw_ids, list):
+        return json_error("ids must be a list")
+    ids = [int(i) for i in raw_ids if str(i).strip().lstrip("-").isdigit()]
+    clear_all = body.get("all") is True
+
+    if not clear_all and not ids:
+        return json_error("need ids or all=true", status=HTTPStatus.BAD_REQUEST)
+
+    qs = Notification.objects.filter(recipient=device.user)
+    targets = qs.filter(is_read=False) if clear_all else qs.filter(id__in=ids)
+
+    senders = {row.actor_username for row in targets if row.type == "message" and row.actor_username}
+    cleared = targets.update(is_read=True)
+    if senders:
+        Notification.objects.filter(
+            recipient=device.user, type="message", actor_username__in=senders
+        ).update(is_read=True)
+
+    touch_device(device, ip=client_ip(request))
+    remaining = Notification.objects.filter(recipient=device.user, is_read=False).count()
+    return json_ok({"ok": True, "cleared": cleared, "unread": remaining})
+
+
+@csrf_exempt
 @require_GET
 @require_device
 def firmware_download(request):

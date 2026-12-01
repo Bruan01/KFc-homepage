@@ -14,7 +14,7 @@
 // 设备标识：6-64 位 [A-Za-z0-9._:-]，全局唯一。换一块板子就换一个。
 #define DEVICE_ID "esp32s3-kflow-desk"
 
-#define FIRMWARE_VERSION "0.10.1"
+#define FIRMWARE_VERSION "0.11.0"
 
 // OTA 从 v0.10.0 起强制验签（ECDSA P-256）：
 // 服务端清单里的 sig 必须能用 ota_pubkey.h 里那把公钥验过，否则一个字节都不写。

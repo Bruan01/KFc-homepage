@@ -55,6 +55,7 @@ ESP32-S3 ──(4) GET /api/terminal/summary──▶ 摘要 JSON（Bearer 令�
 | POST | `/api/terminal/devices/revoke` | 用户会话 | 吊销：清空令牌摘要，终端下次请求即 401 |
 | GET | `/api/terminal/summary` | 设备令牌 | 屏幕所需的全部数据 |
 | POST | `/api/terminal/checkin` | 设备令牌 | 签到（今天首次有效访问）；**按天幂等**，重复调用返回 `awarded: false` |
+| POST | `/api/terminal/notifications/read` | 设备令牌 | 清红点：`{"all":true}` 或 `{"ids":[...]}`；只动本设备绑定账号，空 body 返回 400（见 §7.13） |
 | GET | `/api/terminal/textboard?slot=murmur\|topic` | 设备令牌 | 中文正文画成的 1-bit 位图板（**裸二进制**，非 JSON） |
 | GET | `/api/terminal/firmware/latest?current=0.6.2` | 设备令牌 | 该不该升级；判断在服务端，设备只认 `update_available` |
 | GET | `/api/terminal/firmware/download?version=0.6.2` | 设备令牌 | 原样吐出 bin（不压缩、不分块），附 `X-Firmware-MD5` |
@@ -343,6 +344,7 @@ board[topic] valid=0 failed=0 bytes=16384 len=0 heap=265260
 | `v` | **验签自检**：用内嵌公钥验一条固定签名（`accept`）、把摘要翻一比特再验（`reject` 必须为 1），并打印公钥指纹。不联网也能证明验签链路可用（见 §7.11） |
 | `l` | **切 TLS 严格/宽松**：严格档钉根 CA 校验链与主机名，宽松档 `setInsecure`。写 NVS。只在站点换 CA 导致连不上时用，切了每次开机都会打警告 |
 | `x` | **单次跳过验签**（逃生口）：下一次 `o` 不校验签名直接安装，用一次自动关，不写 NVS。只在「验签在真机上挂了、OTA 永久升不上去、手边又没线」时用（见 §7.12） |
+| `j` | **清红点**：把本设备绑定账号的通知全部标记已读。和点通知页上带是同一个动作，板上没校准坐标时用这条（见 §7.13） |
 
 按 `mode=` / `token=` / `wifi=` 三行就能判断卡在哪一层：没画面看 `mode`，配对不看 `token`，请求失败看 `base` 和 `wifi`。`failed=0` 表示上次连网是成功的，`wifi=` 才是此刻的链路状态——这两者会短暂不一致，属正常。
 
@@ -548,7 +550,7 @@ touch cal x=318..3762 y=286..3800 rot=1
 
 | 带 | y 范围 | 点一下做什么 | 行内提示 |
 |---|---|---|---|
-| 上 | `0 ≤ y < 112` | **签到**：POST `/api/terminal/checkin`，成功后弹 `+2 K` | 概览屏右上 `CHECK IN +2` / `CHECKED IN`，页脚 `tap check-in` |
+| 上 | `0 ≤ y < 112` | **签到**：POST `/api/terminal/checkin`，成功后弹 `+2 K`。**在通知页上这一带改为清红点**（POST `/api/terminal/notifications/read`）——同一块区域在不同页干不同的事，因为这一屏最该做的动作本来就不一样 | 概览屏右上 `CHECK IN +2` / `CHECKED IN`，页脚 `tap check-in` |
 | 中 | `112 ≤ y < 252` | **翻页**：0→1→2→3→4→0 循环 | 页脚 `tap next`；头部五点显示当前屏 |
 | 下 | `252 ≤ y < 320` | **刷新**：`syncNow()`，重画当前屏 | 页脚 `tap sync` |
 
@@ -1122,18 +1124,261 @@ if (_host != the_host && connected()) {
 
 为什么这不算降低安全性：串口通了就等于人已经坐在板子边上、手上有根 USB 线，本来就能直接烧固件。绕过验签不增加任何攻击面——它防的不是攻击者，是「自己的代码把自己锁在门外」。
 
-### 0.10.1 烧完要验的四件事
+### 0.10.1 真机实测（2026-10-27，全部完成）
 
-| # | 动作 | 期望 |
+| # | 动作 | 实测 |
 |---|---|---|
-| 1 | 串口 `v` | `[sig] selftest digest=1 accept=1 reject=1`，`fp=1538df1e715a9787` |
-| 2 | 串口 `t` 进数据页再 `p` 翻页，然后任意键 | `[net] conns=1 reuse=2 conn=1` —— **conns 只加 1** |
-| 3 | 串口 `o` | `[ota] sha256 ... match=1` → `sig ok, restarting` |
-| 4 | 拿一个 bin 改一字节、签名不动，放上生产机再 `o` | 必须 `signature rejected rc=-0x...`，屏幕 `FAILED`，重启后还是老版本 |
+| 1 | 串口 `v` | `[sig] selftest digest=1 accept=1 reject=1`，`fp=1538df1e715a9787 (match)` |
+| 2 | 连续三次 `s` 后查 `conns`/`reuse` | `conns=2` **三次没变**，`reuse` 4→5→7。一次完整同步握手 +0 |
+| 3 | 串口 `o` | `latest=0.10.1 size=1257296 avail=0 sig=96` —— manifest 走钉扎 TLS 取回 |
+| 4 | 篡改包（见下） | `sha256 match=1` 但 `signature rejected rc=-0x4E00`，固件仍是 `0.10.1` |
 
-第 4 条是唯一能证明「签名挡住了篡改」的实验。前三条只证明「验签会跑」。
+#### 冷热耗时（同一台机、同一网络）
+
+| 场景 | 耗时 | 握手 |
+|---|---|---|
+| 热连接同步（复用） | 0.44–0.52 s | 0 |
+| 冷连接同步 | 2.54 / 2.82 s | +1 |
+| 冷连接同步（偶发） | 9.86 / 10.04 s | +1 |
+
+**10 秒那两次与证书校验无关**：宽松档（`l` 切 `setInsecure`）同样出现过 2–3 s 与更长的波动。这是 DNS 缓存未命中，不是 RSA/ECDSA 的代价——所以「安全」和「速度」在这里没有取舍，别为了提速去关校验。
+
+改造前一次数据页要 3 次握手 ≈ 7.5–8.4 s，改造后冷启动 ≈ 2.5 s、翻页 ≈ 0.5 s。
+
+#### 反面测试为什么不能用生产机做
+
+后端的 `published()` 在**扫描目录时**就验签，篡改包会被标成 `sig_error="signature does not match this bin"`，`update_plan()` 直接拒绝下发：
+
+```
+update_available=False reason='latest build 9.9.9 is not usable: signature does not match this bin'
+```
+
+所以往生产机放篡改包，设备根本收不到，「通过」什么也证明不了。设备端验签真正要防的是**服务器本身被攻破**：攻击者能改 bin、也能改 manifest 里的 md5 和 sha256，但拿不到私钥。要复现这个局面得让服务器撒谎，用 `scripts/fake_ota_server.py`：
+
+```bash
+python scripts/fake_ota_server.py \
+  --bin uploads/firmware/kflow_terminal-0.10.1.bin \
+  --sig uploads/firmware/kflow_terminal-0.10.1.sig \
+  --version 9.9.9 --tamper
+# 设备侧：串口 u → http://<本机IP>:8899，然后 o
+# 测完：串口 u → https://mg.kfc-linlin.top
+```
+
+它按被篡改后的字节重算 size/md5/sha256，唯独沿用原签名；顺便用 **chunked** 发那 1.2MB（生产走 nginx + Cloudflare 必是 chunked，本地 runserver 永远测不到）。真机结果：
+
+```
+[ota] chunked transfer, size hint=1257296
+[ota] sha256 mine=96cd1fb4 server=96cd1fb4 match=1
+[ota] signature rejected rc=-0x4E00 sigLen=71
+```
+
+`rc=-0x4E00` 是 `MBEDTLS_ERR_ECP_VERIFY_FAILED`。**注意 `match=1`**：摘要这一关是过的，如果只有 MD5/SHA256，这个包就装进去了——1.2MB chunked 下载链路也借此验完（0.9.x 那个越界 bug 之后一直没在公网复测过）。
+
+置位顺序也核对过：拒绝后 `ota running=app0` 未变（`Update.abort()` 生效），重启仍是 `0.10.1`。
+
+⚠️ 一次验签失败会打开 6 小时退避（`failUntil=1`，只在 RAM），期间自动检查不再触发，手动 `o` 不受影响；重启即清。
 
 固件体积 1,257,151 B（61% flash）/ RAM 15%，比 0.10.0 只多 456 B——连接复用和逃生口都是几十行的改动。
+
+### 7.13 通知已读闭环 + 积分名次（v0.11.0）
+
+到 0.10.1 为止，这块屏有个说不通的地方：**它看得见"有 3 条没读"，却消不掉**。红点只能在网页上清，而红点恰恰是整块屏上最显眼的东西。能看见不能动，是最差的那种半成品。
+
+#### 设备侧写接口
+
+`POST /api/terminal/notifications/read`，Bearer 令牌，两种请求体：
+
+```json
+{"all": true}          // 全清
+{"ids": [965, 964]}    // 指名清
+```
+
+返回 `{"ok": true, "cleared": 3, "unread": 0}`。
+
+两条边界写在实现里，不是靠约定：
+
+1. **`recipient=device.user` 是唯一入口**。传什么 id 进来都只在这个集合里匹配，跨用户标记在代码里没有分支可走。测试里专门有一条：拿别人的通知 id 打进来，返回 `cleared: 0` 且那条仍是未读。
+2. **必须显式说明清什么**。空 body 返回 400。默认全清太危险——一次误发的空请求会把所有未读吃掉，而红点不会自己回来。
+
+私信合并组照抄网页版 `mark_read`：合并后的私信只露一行，只清最新那条，剩下的下一轮同步又变红，看起来像"点了没用"。所以按 `actor_username` 整组清。
+
+固件侧：通知页上带（`y < 112`）点击 → `markAllRead()`；串口 `j` 是同一个函数。成功后按服务端回的 `unread` 改本地值（**不按本地看到的那几条算**——全清可能连没显示出来的也清了），然后立刻 `saveSnapshotCache()`：不落盘的话断电重启会从缓存读回旧未读数，红点又亮，像清了个假的。
+
+#### 积分名次
+
+`summary` 的 `points` 增加三项：`contribution` / `rank` / `rank_total`。排序口径与站点创作者榜（`apps/rankings/views.py::creator_rankings`）完全一致：`status="active"` 且 `contribution_score > 0`。
+
+用贡献分而不是余额：余额会花掉，花掉就掉名次，同一个人的"贡献"忽上忽下说不通。分母也必须和用户点开排行榜看到的人数一样，差一个都会被当成 bug 报上来。
+
+`rank=0` 表示没上榜，屏幕上整行不画——"第 0 名"比不显示更让人困惑。
+
+#### 版式：为什么名次没做成第六行
+
+第一版把 RANK 加成第 6 行，行距从 34 压到 30。真机截图一看，字体 4 的数字本身高 26px，30px 行距下数字压到下一行的标签上，每行都像错位半格：
+
+```
+TOPICS           37
+REPLIES         214     ← 214 的底部压住了下一行的 y
+LIKES IN         96
+```
+
+改成标题右侧的副标题（`RANK 3/48`，字体 2，右对齐 228）就解决了：正文五行的行距一个像素没动，名次也不再承担"计数行"的视觉重量。
+
+> 这个坑只有真机能发现。算出来的数字（26 < 30，放得下）是对的，但屏幕上不是。
+
+#### 积分变化提示
+
+首页 `streak` 下面加一行：本次开机内**两次联网同步之间**余额变了，就标 `+30 K`（绿）或 `-28 K`（红）。
+
+只跟"上一次联网同步"比，不跟 NVS 缓存比：缓存可能是三天前的，屏幕上写 `+30` 会让人以为是刚才涨的。
+
+#### 真机验收（2026-10-27）
+
+后端没法等生产部署再验版式，所以写了 `scripts/fake_terminal_server.py` 给真机喂一份"已升级后端的"摘要，顺带验已读接口：
+
+| 项 | 结果 |
+|---|---|
+| 名次解析 | `rank=3/48 delta=+0`（首次同步不该有增量） |
+| 增量 | 第二次同步 → `[delta] balance +30 -> 1125`，屏幕出现 `+30 K` |
+| 五版式 | 第 1 屏截图确认 `RANK 3/48` 在标题右侧，五行行距未变 |
+| 已读闭环 | `[read] http=200 body={"cleared": 3, "unread": 0}` → 截图确认红胶囊消失 |
+| 回写缓存 | 同一次操作后 `[cache] saved 301 bytes`，重启不会复活红点 |
+
+新增工具：`scripts/fake_terminal_server.py`（喂假摘要）、`scripts/dump_to_png.py`（`n` 指令的 RGB565 裸流 → PNG，版式问题只能看图才知道）。
+
+**未验**：通知页上带的触摸点击（需要手指，`j` 走的是同一个函数）；生产机的 `rank` 字段要等 `redeploy` 之后才有。
+
+固件 1,259,827 B（62% flash）/ RAM 15%，比 0.10.1 多 2.7 KB。
+
+### 7.14 LVGL 渲染层探针（`firmware/kflow_lvgl/`，2026-11-18）
+
+产品固件仍是 TFT_eSPI 直绘。这一节记的是"要不要换 LVGL"的证据，全部来自 `firmware/kflow_lvgl/`
+这个探针（不是产品固件的替代品，跑它会覆盖 0.11.0，烧录前先想清楚）。
+
+动机只有一个：白屏。0.11.0 按下 RES 就恢复的白屏，是主循环被一次同步取数占住——旧渲染器
+对此"无感"（本来就整屏只画一次），但任何带动画和脏区的渲染器都会表现成画面彻底冻死。
+换渲染器不解决阻塞，只会把阻塞变得更显眼。所以探针把两件事分开量。
+
+#### 结论一：渲染层换得动
+
+| 项 | 实测 |
+|---|---|
+| flush 路径 | `tft.pushColors(px_map, n, swap=true)`，SPI 总线仍由 TFT_eSPI 独占（不让 LVGL 自带的 IDF 驱动接管） |
+| 整屏推送 | 34.903 ms（PSRAM）/ 34.898 ms（内部 RAM）——放哪儿无所谓，40MHz 下 0.45µs/px 已接近线速，唯一的余量在 DMA |
+| 稳态局部重绘 | 124 次 flush / 2 秒，**avgpx=1336 ≈ 整屏的 1%**，avg 700µs、max 2.6 ms |
+| 服务端 1bpp 位图 → `lv_canvas` | `ink=4859 expect=4859 MATCH`（`scripts/make_lvgl_probe_board.py` 用生产编码器 `apps/terminal/textboard.py` 离线生成，墨点数交叉验证） |
+| 真实网络位图 | `len=5087 ink=1279`，chunked 二进制原样落板 |
+| 内存 | 双 19,200B 绘制缓冲 + 153,600B canvas 全在 PSRAM；Flash 1,374,723 B（67%，比 0.11.0 多 12%），RAM 静态 48,884 B（14%） |
+| LVGL 自带中文字体 | 9.6 有 `source_han_sans_sc_14/16_cjk`，但构建选项是 `-r 0x20-0x7f --symbols <策展文本>`（约 1448 字），是 demo 子集。**结论不变：中文继续走服务端位图，固件只留 ASCII 字体** |
+
+三个踩过的坑，都值得写进代码注释而不是记在脑子里：`lv_draw_buf_width_to_stride()` 不是纯函数
+（回调表在 `lv_init()` 里才装，提前调返回 0，一路传染成"按 0 字节分配 canvas"）；
+`lv_draw_buf_init()` 在 9.6 的签名是 `(buf,w,h,cf,stride,data,size)` 且返回 `lv_result_t`，
+不接返回值的症状是一屏雪花而不是报错；RGB565 字节序不交换的症状是满屏颜色错乱，很容易被误判成面板坏了。
+
+#### 结论二：真正的硬骨头是非阻塞取数，而它已经量到解了
+
+Arduino 层没有非阻塞的 `WiFiClientSecure::connect()`。但产品那套同步 HTTP 的等待循环
+（`readChunkSize` / `eatCrlf` / 收 body）全靠 `delay()` 轮询 `available()`——**它本来就在让出 CPU，
+只是让给了一个不存在的对端**。于是改法不是重写，是搬家：整段搬进 `xTaskCreatePinnedToCore(..., core 0)`
+的 worker 任务，`lv_timer_handler()` 于是又能转了。三条纪律：只有 worker 碰 `HTTPClient`/client/连接计数；
+只有 loopTask 碰 `lv_*`；结果缓冲区 worker malloc、loopTask free。
+
+验收指标是 `flush_during`——从投递请求到收结果这段时间里，loopTask 真实跑出去多少帧：
+
+| 场景 | 耗时 | flush_during | 换算 |
+|---|---|---|---|
+| 旧架构基线：`delay` 2500ms 不 tick（串口 `b`） | 2500 ms | **0** | 画面完全静止 |
+| 同样时长带 tick | 2500 ms | 155 | 62 fps |
+| 冷启动 summary（新建 TLS 连接） | 9865 ms | 599 | **60.7 fps** |
+| 冷启动 summary（另一次） | 9819 / 9192 ms | 604 / 561 | 同上 |
+| 复用连接的 summary | 465 ms | 29 | 62 fps |
+| 16KB chunked 位图（复用连接） | 667 / 1659 / 446 ms | 45 / 103 / 30 | 62 fps |
+
+同步等待期间的帧率与静息帧率**没有可分辨的差别**（60.7 vs 62）。worker 钉在 core 0 的决定通过了
+实测审判：core 0 上的 mbedTLS 数学没有把 core 1 的帧饿掉。
+
+#### 结论三：修正 §9 第 17 条对"10 秒"的归因
+
+给 `fetchJson` 加分相计时（dns / begin / get / body）之后：
+
+| 轮次 | dns | get（TCP+TLS+等响应头） | body |
+|---|---|---|---|
+| 开机首轮（路由器 DNS 未热） | **7077 ms** | 2740 ms | 2 ms |
+| 空闲关连接后首轮（DNS 已热） | 0 ms | **8924 ms** | 940 ms |
+| 复用连接 | 0 ms | 462 ms | 2 ms |
+
+冷路径的 9 秒既不只是 DNS、也不只是握手：**两笔都可能吃掉大部分**。同一条新建连接的 `get`
+在 2.7~8.9 秒之间跳，波动远大于服务器侧（复用一轮 465 ms，其中 TTFB 约 250 ms）。
+所以 §9 第 17 条里"把 IP 记进 NVS"只能省掉其中一笔，真正稳的是**让连接别闲到被关**——
+现在 `NET_IDLE_CLOSE_MS=45000` 而定时同步 300 秒一轮，等于每轮都付一次冷启动。
+一个活着的 TLS 会话占约 45 KB 堆（234K → 186K，关闭后回到 239,408 B，三轮开关无泄漏）。
+
+#### 还没做
+
+触摸 `lv_indev`（0.11.0 的分带交互要重做成 LVGL 事件）、`LV_USE_*` 裁剪（省那 12% flash）、
+DMA 推送（要先把缓冲区改成 cache line 对齐、`LV_DRAW_BUF_ALIGN` 跟着改）、以及把这套
+"canvas 承位图 + 原生对象承 ASCII/动画"的混合布局真正搬回 `kflow_terminal/`。
+探针阶段产品固件未改一行；`firmware/kflow_lvgl/` 与 `scripts/make_lvgl_probe_board.py` 是全部新增。
+
+### 7.15 v2 骨架：LVGL + worker 接进产品形态（`firmware/kflow_terminal_v2/`，2026-11-18）
+
+§7.14 的"还没做"里最后一条做完了。新增 `firmware/kflow_terminal_v2/`（`state.h` / `ui_lvgl.*` /
+`net_task.*` / `lv_conf.h` / `.ino`），**产品目录 `firmware/kflow_terminal/` 一行未改**，
+0.11.0 仍是可以随时烧回去的退路。
+
+协议、NVS 键名、令牌、位图格式全部不变，`config.h` 用 `#include "../kflow_terminal/config.h"`
+引产品那份而不是复制——复制出来的副本会绕过 `.gitignore` 对原文件的覆盖，把 WiFi 密码带进仓库。
+所以 v2 烧上已配对的板子直接继承 token / base / cache / tcal，开机就能用。
+
+#### 首屏与五屏都在 LVGL 上
+
+真机读屏（串口 `n` → `dump_to_png`）逐屏确认：小 K 立绘 + `HI, I'M K` + 时钟 + 角标 + 版本号，
+概览 / 社区 / 碎碎念 / 帖子 / 通知五屏，页眉页脚与分带刻度线。呼吸是 `lv_obj_set_y(spLayer, -dy)`
+移动图层，眼睛是它的子对象——0.11.0 那个"眨眼忘减 dy 跳 3px"的 bug 在这个结构下写不出来。
+中文仍全部走服务端 1bpp 位图 → `lv_canvas`：`len=5087 ink=1281`、`len=4883 ink=1206`。
+
+#### 非阻塞取数在产品形态上复现
+
+投递时记 `flushTotal` / `pixels` / `loop 圈数`，回执时做差，日志直接给窗口：
+
+| 场景 | 窗口 | loop 增量 | flush | 说明 |
+|---|---|---|---|---|
+| 开机冷启动 summary（公网 TLS） | 12,219 ms | +353 | 91（7 fps，698,171 px） | 画面全程在动 |
+| 同上另一次 | 11,552 ms | +341 | 42（3 fps） | 帧数差在"当时有没有东西脏" |
+| 复用连接的位图（碎碎念） | 753 ms | +21 | 12 | |
+| 复用连接的位图（帖子） | 685 ms | +19 | 13 | |
+| 静息 | — | 约 30 圈/秒 | avgpx 5,847～7,867，avg 2.7～3.7 ms，max 4.6 ms | |
+
+`loop` 增量比 flush 更硬：flush 只在脏了才发生，而"请求占住 loopTask"会让 loop 一圈都不转。
+堆 211K（开机）→ 170K（握手期间）→ 稳定在 170.5K，多轮无泄漏。Flash 1,601,587 B（78%），
+RAM 静态 50,924 B（15%）。
+
+#### 读屏抓出来的两个 bug，都不是推理能发现的
+
+1. **页码指示的当前页整颗消失**。`mkDisc(ring≠0)` 只设了描边、没设 `bg_color`，于是
+   `uiRenderData` 把当前页切成 `bg_opa=COVER` 时填的是主题默认的白色。读屏数据：home 屏
+   五个点里只有 4 个有像素，缺的正是第 0 颗。改成"bg_color 必设，有没有圈是另一件事"。
+2. **中文位图糊到通知页上**。位图请求是几秒前投的，回执回来时人早翻走了，`uiBoardPaint`
+   却照样把 canvas 掀到最上层——第 4 屏上半截被"最新帖子"压住。现在 `applyBoard` 先核对
+   `view.page`，对不上就只缓存不画。
+
+两个都是"日志一切正常、屏幕是错的"那一类，只有把面板读回来才看得见。
+
+#### v2 目前还没接的（撞到会明说，不假装）
+
+配对（`i`）、OTA（`o`）、校准页（`c`）、长按解绑——串口与长按都会打一行"not in the v2
+skeleton yet (task #4/#5)"。设备已配对、已校准，所以日常不受影响；但**换服务端或令牌被清之后
+必须先烧回 0.11.0 配对**。
+
+#### 顺带确认的两件旧事
+
+- 公网 TLS 仍偶发失败：同一台设备、同一个 `tls_roots.h`，一轮 `104.21.69.51` 成功、下一轮
+  `172.67.204.229` 报 `status=-1`。本机 openssl 手测两个 IP 都是 `kfc-linlin.top ← WE1 ← GTS Root R4`
+  （R4 在钉的三张根里），复现不了。已把 worker 的失败日志从"cert=verify"改成带 `lastError()`
+  原文——"根证书不认识""时钟不对""单纯超时"三种处置完全不同，混成一行只能瞎猜。下次再犯就有名字。
+- 冷启动那 7 秒 DNS（`dns=7003~7008`，每次新建连接都付）依旧在。它现在只推迟数据到位，
+  不再冻画面。要省掉它得先定位是 AAAA 查询超时还是路由器解析器的问题。
 
 ## 8. 已知限制（首版故意留下的口子）
 
@@ -1174,10 +1419,13 @@ if (_host != the_host && connected()) {
 12. **v0.9.1（已完成）**：公网部署适配——`httpGetBinary` 与 `otaApply` 都支持 `Transfer-Encoding: chunked`（nginx/Cloudflare 转发不再有 `Content-Length`，原代码把 chunk 头当像素，中文页白屏、OTA 直接拒升）；分带提示合并到页脚；`dumpScreen` 回传整屏；串口加 `i`/`y`（详见 §7.10）
 13. **v0.10.0（已完成）**：OTA 签名与证书校验——ECDSA P-256 对 SHA-256 摘要签名，边下载边算、`Update.end()` 之前验签（取代和包同源的 MD5）；三张根 CA 钉住证书链 + 主机名；串口加 `v`（验签自检，含必须失败的负向断言）与 `l`（TLS 宽松档逃生）；服务端清单下发 `sig`/`sha256` 并拒绝未签名包（详见 §7.11）
 14. **v0.10.1（已完成）**：连接复用 + 验签逃生口——`HTTPClient` / client 全部提到全局（`begin()` 的 host 守卫按实例比 `_host`，局部实例下复用永远不生效），一次刷新 3 次 TLS 握手 → 1 次；chunked 终止块后的 CRLF 补吃、脏连接不复用、空闲 45 秒主动关；串口加 `x`（单次跳过验签，不写 NVS）（详见 §7.12）
-15. **v0.10.2**：整屏重绘 → 局部重绘——`renderPage()` 开头一句 `fillScreen` 就是 153KB ≈ 42ms 白屏，而且 `syncNow` 每轮都调它（不只是翻页闪，放着不动也会闪）。改成页头/页脚按"值变了才重画"、内容区各页只清自己那一带
-16. **v0.10.x**：多页轮播接更多数据源（排行榜 `/api/rankings/site`、K 士多 `/api/store/products`、学习进度 `/api/learn/tutorials`）＋ 通知已读闭环（`POST /api/notifications/mark-read` 现在是 `@require_user`，要加一条认设备令牌的孪生接口）＋ 数值变化高亮 ＋ 第 0/4 屏中文也走位图
-17. **v0.11**：OTA 回滚——开 `APP_ROLLBACK_ENABLE` + 新固件首次启动自检（连网 / 屏幕 / 令牌三件事都成了才 `esp_ota_mark_app_valid`），失败自动回滚到上一槽
-18. **v1.0**：手机 AP 配网（WiFi 现在是编译期写死的，换路由器就要重编）＋ 服务端推送
+15. **v0.11.0（已完成）**：通知已读闭环 + 积分名次——`POST /api/terminal/notifications/read`（只动本设备账号、空 body 拒绝、私信按发送人整组清）；通知页上带点击与串口 `j` 走同一个函数，成功后写缓存；`summary` 增加 `contribution`/`rank`/`rank_total`，口径对齐创作者榜；首页加本次开机内的积分增量提示；第 1 屏标题右侧挂 `RANK n/m`（详见 §7.13）
+16. **v0.10.2**：整屏重绘 → 局部重绘——`renderPage()` 开头一句 `fillScreen` 就是 153KB ≈ 42ms 白屏，而且 `syncNow` 每轮都调它（不只是翻页闪，放着不动也会闪）。改成页头/页脚按"值变了才重画"、内容区各页只清自己那一带
+17. **v0.10.3**：把「冷握手 2.5s、偶尔 10s」这件事摊平——归因已在 §7.14 用分相计时修正：**DNS 冷缓存和 TLS 握手各自都可能吃掉那 9 秒里的大部分**（实测同一轮里 dns=7077/get=2740，另一轮 dns=0/get=8924），所以"把 IP 记进 NVS"只解决其中一笔。更稳的一笔是让连接别闲到被关：`NET_IDLE_CLOSE_MS=45s` 对 300s 的同步周期意味着每轮都付冷启动，要么抬到 330s 以上与 nginx `keepalive_timeout` 对齐，要么在同步前几秒先做一次预热
+18. **v0.11.x**：多页轮播接更多数据源（排行榜 `/api/rankings/site`、K 士多 `/api/store/products`、学习进度 `/api/learn/tutorials`）＋ 第 0/4 屏中文也走位图（通知已读闭环已在 v0.11.0 完成）
+19. **v0.12**：OTA 回滚——开 `APP_ROLLBACK_ENABLE` + 新固件首次启动自检（连网 / 屏幕 / 令牌三件事都成了才 `esp_ota_mark_app_valid`），失败自动回滚到上一槽
+20. **v1.0**：手机 AP 配网（WiFi 现在是编译期写死的，换路由器就要重编）＋ 服务端推送
+21. **LVGL 渲染层（验证完成，尚未并进产品）**：`firmware/kflow_lvgl/` 探针已证明混合路线成立——`lv_canvas` 承服务端 1bpp 位图、LVGL 原生对象承 ASCII 与动画，脏区把一次翻页的推送量从 76,800 px 降到约 1,336 px；同步 HTTP 搬进 core 0 worker 之后，9.8 秒的冷握手期间 UI 仍有 60.7 fps（旧架构同期 flush=0）。剩下的活儿按顺序是：触摸 `lv_indev` → 把五屏版式与分带交互重排成 LVGL 对象树 → `LV_USE_*` 裁剪换回 flash → 可选 DMA 推送（要先改 cache line 对齐）（详见 §7.14）
 
 ---
 
@@ -1193,6 +1441,9 @@ firmware/kflow_terminal/partitions.csv  双 6.25MB app 槽（不配置则 OTA �
 firmware/kflow_terminal/ota_pubkey.h    OTA 验签公钥（P-256 SPKI DER，91B，脚本生成）
 firmware/kflow_terminal/ota_selftest.h  验签自检向量（固定串的摘要 + 签名，脚本生成）
 firmware/kflow_terminal/tls_roots.h     三张根 CA 拼成的 PEM 串（脚本生成）
+firmware/kflow_lvgl/            LVGL 渲染层探针（§7.14）：lv_conf.h / kflow_lvgl.ino / net_task.{h,cpp}
+firmware/kflow_lvgl/board_probe.h       内嵌测试板子，由 scripts/make_lvgl_probe_board.py 生成
+scripts/make_lvgl_probe_board.py        用生产编码器 textboard.render_block 离线生成板子字节流
 uploads/firmware/             OTA 分发的 bin + 同名 .sig 边车（gitignore，按版本号命名）
 secrets/                      签名私钥与公钥 PEM（gitignore，**私钥务必异地备份**）
 static/terminal.html          浏览器绑定页
@@ -1201,5 +1452,10 @@ scripts/gen_xiaok_splash.py   小 K 立绘 → RGB565 头文件
 scripts/gen_xiaok_face.py     立绘 → 眨眼帧（掩膜 + 扩散修补 + 眼睑弧线）
 scripts/sign_firmware.py      密钥生成 / bin 签名 / 本地核对 / 自检向量（keygen·sign·verify·selftest）
 scripts/gen_tls_roots.py      一组根证书 PEM → tls_roots.h（含到期日与指纹注释）
+scripts/publish_firmware.sh   编译 → 签名 → 自验，一条命令发版（防止漏传 .sig）
+scripts/serial_probe.py       串口探针：抓开机日志、按次序发指令、原样打回包
+scripts/fake_ota_server.py    假 OTA 服务器（可撒谎版）：验证设备端拒绝篡改包
+scripts/fake_terminal_server.py  假终端服务：给真机喂带 rank/增量的摘要，验版式与已读
+scripts/dump_to_png.py        串口 n 指令的 RGB565 裸流 → PNG（版式问题只能看图）
 docs/terminal.md              本文档
 ```

@@ -137,11 +137,32 @@ def checkin_payload(user) -> dict:
     }
 
 
+def points_rank(account) -> tuple[int, int]:
+    """返回 (名次, 总人数)。0 表示上榜资格都没有。
+
+    为什么用 contribution_score 而不是 balance：余额会花掉，花掉就掉名次，
+    同一个人的"贡献"忽上忽下说不通。站点创作者榜（`creator_rankings`）用的
+    也是这一列，两处必须一致，否则屏幕上写第 3、网页上找不到这个人。
+
+    过滤条件同样照抄那一边（`status="active"` 且分数 > 0）：名次的分母必须
+    和用户点开排行榜看到的人数一样，差一个都会被当成 bug 报上来。
+    """
+    if account is None or not account.contribution_score:
+        return 0, 0
+    ladder = PointAccount.objects.filter(status="active", contribution_score__gt=0)
+    total = ladder.count()
+    if not total:
+        return 0, 0
+    better = ladder.filter(contribution_score__gt=account.contribution_score).count()
+    return better + 1, total
+
+
 def summary_payload(device: TerminalDevice) -> dict:
     """组装「看一眼就够」的账号摘要。全程只读。"""
     user = device.user
     account = PointAccount.objects.filter(user=user).first()
     stats = UserStats.objects.filter(user=user).first()
+    rank_no, rank_total = points_rank(account)
 
     unread_qs = Notification.objects.filter(recipient=user, is_read=False)
     unread = unread_qs.count()
@@ -168,6 +189,11 @@ def summary_payload(device: TerminalDevice) -> dict:
             "total_spent": int(account.total_spent) if account else 0,
             "reputation_level": int(account.reputation_level) if account else 0,
             "streak": int(account.consecutive_active_days) if account else 0,
+            # 贡献分与名次：屏幕上「RANK 3/48」那行用。0 表示没上榜，固件据此隐藏
+            # 整行，而不是显示"第 0 名"。
+            "contribution": int(account.contribution_score) if account else 0,
+            "rank": rank_no,
+            "rank_total": rank_total,
         },
         "notifications": {
             "unread": unread,

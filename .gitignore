@@ -52,3 +52,14 @@ data/verify-lamp-glow/
 # 系统与临时产物
 .DS_Store
 work/
+
+# 其他固件的编译产物
+firmware/kflow_lvgl/build/
+
+# 宣传片渲染中间产物（成片与可复现脚本保留）
+output/promo/frames/
+output/promo/cine-*.mp4
+output/promo/_*.mp4
+output/promo/_*.txt
+output/promo/check-*.png
+output/promo/cine-check-*.png

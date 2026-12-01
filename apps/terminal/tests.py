@@ -301,6 +301,175 @@ class SummaryTests(TestCase):
         self.assertEqual([row["device_id"] for row in data["devices"]], [DEVICE_ID])
 
 
+class NotificationsReadTests(TestCase):
+    """设备侧清红点。红点是这块屏唯一的「有新东西」信号，边界必须钉死。"""
+
+    def setUp(self):
+        self.user = make_user()
+        self.device = TerminalDevice.objects.create(
+            device_id=DEVICE_ID,
+            user=self.user,
+            name="书桌屏",
+            status=STATUS_ACTIVE,
+            token_hash=hash_token("t" * 43),
+            token_prefix="tttttttt",
+            firmware="0.11.0",
+        )
+        self.mine = [
+            Notification.objects.create(recipient=self.user, type="reply", title="有人回复了"),
+            Notification.objects.create(recipient=self.user, type="badge", title="拿到勋章"),
+        ]
+        self.stranger = make_user("stranger")
+        self.theirs = Notification.objects.create(recipient=self.stranger, type="reply", title="别人的通知")
+
+    def _post(self, payload, token: str = "t" * 43):
+        return self.client.post(
+            "/api/terminal/notifications/read",
+            data=json.dumps(payload),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+
+    def test_requires_token(self):
+        response = self.client.post(
+            "/api/terminal/notifications/read",
+            data=json.dumps({"all": True}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_clear_all_only_touches_own_notifications(self):
+        response = self._post({"all": True})
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual(body["cleared"], 2)
+        self.assertEqual(body["unread"], 0)
+        self.assertEqual(self.user.notifications.filter(is_read=False).count(), 0)
+        # 别人的那条一个字段都没动。
+        self.theirs.refresh_from_db()
+        self.assertFalse(self.theirs.is_read)
+
+    def test_foreign_id_is_a_no_op(self):
+        """传别人的 id 进来既不报错也不生效——不在 recipient 集合里，匹配不到。"""
+        response = self._post({"ids": [self.theirs.pk]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["cleared"], 0)
+        self.theirs.refresh_from_db()
+        self.assertFalse(self.theirs.is_read)
+
+    def test_clear_specific_ids(self):
+        response = self._post({"ids": [self.mine[0].pk]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["cleared"], 1)
+        self.mine[0].refresh_from_db()
+        self.mine[1].refresh_from_db()
+        self.assertTrue(self.mine[0].is_read)
+        self.assertFalse(self.mine[1].is_read)
+
+    def test_empty_body_clears_nothing(self):
+        """默认全清太危险：一次误发的空请求会吃掉用户唯一的未读信号。"""
+        response = self._post({})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.user.notifications.filter(is_read=False).count(), 2)
+
+    def test_all_must_be_explicit_true(self):
+        response = self._post({"all": "yes"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.user.notifications.filter(is_read=False).count(), 2)
+
+    def test_ids_must_be_a_list(self):
+        response = self._post({"ids": self.mine[0].pk})
+        self.assertEqual(response.status_code, 400)
+
+    def test_repeat_is_idempotent(self):
+        self._post({"all": True})
+        again = self._post({"all": True})
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.json()["cleared"], 0)
+        self.assertEqual(again.json()["unread"], 0)
+
+    def test_message_group_clears_together(self):
+        """合并后的私信只露一行，只清最新的那条会看起来「点了没用」。"""
+        for i in range(3):
+            Notification.objects.create(
+                recipient=self.user, type="message", title=f"私信 {i}", actor_username="bob"
+            )
+        newest = Notification.objects.filter(recipient=self.user, type="message").order_by("-id").first()
+        response = self._post({"ids": [newest.pk]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.user.notifications.filter(type="message", is_read=False).count(), 0)
+        # 私信之外的那两条回复/勋章不受影响。
+        self.assertEqual(self.user.notifications.filter(type="reply", is_read=False).count(), 1)
+
+    def test_clearing_reflected_in_next_summary(self):
+        self._post({"all": True})
+        data = self.client.get(
+            "/api/terminal/summary", HTTP_AUTHORIZATION=f"Bearer {'t' * 43}"
+        ).json()
+        self.assertEqual(data["notifications"]["unread"], 0)
+
+
+class PointsRankTests(TestCase):
+    """屏幕上的 RANK 行。名次要和创作者榜（contribution_score）口径一致。"""
+
+    def setUp(self):
+        self.user = make_user()
+        self.device = TerminalDevice.objects.create(
+            device_id=DEVICE_ID,
+            user=self.user,
+            name="书桌屏",
+            status=STATUS_ACTIVE,
+            token_hash=hash_token("t" * 43),
+            token_prefix="tttttttt",
+            firmware="0.11.0",
+        )
+
+    def _account(self, username: str, score: int, status: str = "active") -> None:
+        # setUp 已经建了 kieran，这里复用同一个，别再建一个同名的。
+        user = User.objects.filter(username=username).first() or make_user(username)
+        PointAccount.objects.create(
+            user=user,
+            balance=score,
+            total_earned=score,
+            contribution_score=score,
+            status=status,
+            updated_at=timezone.now().isoformat(),
+        )
+
+    def _summary(self) -> dict:
+        return self.client.get(
+            "/api/terminal/summary", HTTP_AUTHORIZATION=f"Bearer {'t' * 43}"
+        ).json()
+
+    def test_rank_counts_accounts_with_higher_score(self):
+        self._account("kieran", 300)
+        self._account("a", 500)
+        self._account("b", 400)
+        self._account("c", 100)
+        points = self._summary()["points"]
+        self.assertEqual(points["contribution"], 300)
+        self.assertEqual(points["rank"], 3)
+        self.assertEqual(points["rank_total"], 4)
+
+    def test_zero_score_is_not_ranked(self):
+        """0 分不显示「第 1 名」这种假荣誉。rank 和 rank_total 一起归零，
+        表示「没上榜」而不是「榜单只有你一个」。固件看到 rank=0 直接隐藏整行。"""
+        self._account("kieran", 0)
+        self._account("a", 500)
+        points = self._summary()["points"]
+        self.assertEqual(points["rank"], 0)
+        self.assertEqual(points["rank_total"], 0)
+
+    def test_inactive_accounts_are_excluded(self):
+        """停用账号不计入分母，否则用户对着排行榜会数不上。"""
+        self._account("kieran", 300)
+        self._account("a", 500)
+        self._account("gone", 900, status="disabled")
+        points = self._summary()["points"]
+        self.assertEqual(points["rank"], 2)
+        self.assertEqual(points["rank_total"], 2)
+
+
 class CheckinTests(TestCase):
     """屏幕顶端点一下 = 今天首次有效访问。按天幂等，连点不会重复发分。"""
 

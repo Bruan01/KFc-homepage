@@ -1,5 +1,5 @@
 /*
- * KFlow 桌面终端 · ESP32-S3 固件 v0.10.1
+ * KFlow 桌面终端 · ESP32-S3 固件 v0.11.0
  *
  * 首屏是小 K 的立绘：点一下（触摸）或按一下 BOOT 才进入数据页。
  * 数据页静置一段时间会自动回到首屏，像屏保一样。
@@ -170,6 +170,13 @@ struct Snapshot {
   int unread = 0;
   int badges = 0;
   int streak = 0;
+  // 贡献分名次。rank=0 表示没上榜（分数为 0 或账号停用），整行隐藏，
+  // 而不是显示"第 0 名"——那种数字比不显示更让人困惑。
+  int rank = 0;
+  int rankTotal = 0;
+  // 这次同步相对上次的积分变化，0 表示没变。不缓存：看到"这是上次之后的变化"
+  // 要的是这一次的增量，重启后还原一个陈年差值毫无意义。
+  int balanceDelta = 0;
   int topics = 0;
   int replies = 0;
   int likes = 0;       // 收到的赞
@@ -1423,6 +1430,9 @@ void saveSnapshotCache() {
   doc["r"] = snap.replies;
   doc["k"] = snap.likes;
   doc["a"] = snap.activeDays;
+  // 名次要缓存：离线时"我是第几名"仍然是有效信息，和余额一样属于慢变量。
+  doc["rk"] = snap.rank;
+  doc["rt"] = snap.rankTotal;
   // 通知最多三条，拆成 l0/t0 … l2/t2 平铺存：比嵌数组短，
   // 也比拼分隔符安全（标题里出现什么字符都不用转义）。
   char key[4];
@@ -1466,6 +1476,8 @@ bool loadSnapshotCache() {
   snap.replies = doc["r"] | 0;
   snap.likes = doc["k"] | 0;
   snap.activeDays = doc["a"] | 0;
+  snap.rank = doc["rk"] | 0;
+  snap.rankTotal = doc["rt"] | 0;
   char key[4];
   snap.itemCount = 0;
   for (int i = 0; i < 3; i++) {
@@ -1529,6 +1541,19 @@ bool fetchSummary() {
   snap.replies = doc["community"]["replies"] | 0;
   snap.likes = doc["community"]["likes_received"] | 0;
   snap.activeDays = doc["community"]["active_days"] | 0;
+  snap.rank = doc["points"]["rank"] | 0;
+  snap.rankTotal = doc["points"]["rank_total"] | 0;
+
+  // 增量只跟"本次开机内的上一次联网同步"比。
+  // 不跟缓存比：缓存可能是三天前的，屏幕上写"+30"会让人以为是刚才涨的。
+  static int lastNetBalance = 0;
+  static bool haveLastNet = false;
+  snap.balanceDelta = haveLastNet ? (snap.balance - lastNetBalance) : 0;
+  lastNetBalance = snap.balance;
+  haveLastNet = true;
+  if (snap.balanceDelta) {
+    LOGF("[delta] balance %+d -> %d\n", snap.balanceDelta, snap.balance);
+  }
 
   // 签到状态随摘要一起下来。叶子节点为 null 说明服务端还是老版本，
   // 那就保持"不知道"，不要拿 false 去冒充"没签到"。
@@ -1638,6 +1663,17 @@ void renderHome() {
   tft.setTextColor(C_MUTED, C_PAPER);
   tft.drawString("streak " + String(snap.streak) + "d", 150, 76, 2);
 
+  // 积分变了就在下面标一笔。屏上的数字是"现在有多少"，看不出"刚才涨没涨"——
+  // 而涨了正是回来瞥一眼的理由。只在本次开机内两次联网同步之间比较，
+  // 所以这行不会在重启后凭空冒出一个陈年差值。
+  if (snap.balanceDelta > 0) {
+    tft.setTextColor(C_ACCENT, C_PAPER);
+    tft.drawString("+" + String(snap.balanceDelta) + " K", 150, 96, 1);
+  } else if (snap.balanceDelta < 0) {
+    tft.setTextColor(C_ALERT, C_PAPER);
+    tft.drawString(String(snap.balanceDelta) + " K", 150, 96, 1);
+  }
+
   // 签到状态：不知道就不写（缓存里没有这一项，跨天会撒谎）。
   if (snap.checkinKnown) {
     if (snap.checkinDone) {
@@ -1671,9 +1707,18 @@ void renderHome() {
 }
 
 // 第 1 屏：社区数字。首页只放得下三项，其余的都在这里。
+//
+// 名次没做成第六行：六行要塞进 30px 行距，而字体 4 的数字本身高 26px，
+// 实测下来数字会压到下一行的标签上，读起来像每行错位半格。改成标题右侧
+// 的副标题——名次本来也不是"计数"，它是"我在哪"，跟标题放一起更顺。
 void renderStats() {
   tft.setTextColor(C_INK, C_PAPER);
   tft.drawString("COMMUNITY", 12, 46, 4);
+
+  // 没上榜（rank=0）写一条横杠，比"0/48"诚实。
+  if (snap.rank > 0) {
+    drawRight("RANK " + String(snap.rank) + "/" + String(snap.rankTotal), 228, 54, 2, C_ACCENT);
+  }
 
   const char *labels[5] = {"TOPICS", "REPLIES", "LIKES IN", "ACTIVE DAYS", "BADGES"};
   int values[5] = {snap.topics, snap.replies, snap.likes, snap.activeDays, snap.badges};
@@ -1996,12 +2041,75 @@ void doCheckIn() {
   renderPage();
 }
 
+// 通知页的上带：把红点清掉。
+//
+// 在这之前红点只能在网页上清。设备明明看得见"有 3 条没读"，却消不掉——
+// 每次都要跑去开电脑。红点恰恰是这块屏最显眼的东西，能看见不能动是最差的
+// 那种半成品。
+//
+// 只清自己的：请求里不带任何 id，服务端按令牌认人。设备端连"别人的通知"
+// 这个概念都没有，所以这里不存在越权的可能，不是靠先查再判。
+void markAllRead() {
+  if (!g_token.length()) return;
+  if (snap.unread == 0) {
+    toastBox("ALL READ", "nothing to clear", C_MUTED);
+    delay(1000);
+    renderPage();
+    return;
+  }
+
+  toastBox("CLEAR", "marking as read", C_MUTED);
+  String response;
+  int status = httpCall("POST", "/api/terminal/notifications/read", "{\"all\":true}", g_token,
+                        response, 8000);
+  LOGF("[read] http=%d body=%s\n", status, response.c_str());
+
+  if (status != 200) {
+    String why = status < 0 ? String("no connection") : String("http ") + String(status);
+    toastBox("NO SIGNAL", why, C_INK);
+    delay(1300);
+    renderPage();
+    return;
+  }
+
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument doc;
+#else
+  DynamicJsonDocument doc(512);
+#endif
+  if (deserializeJson(doc, response)) {
+    toastBox("BAD REPLY", "try again later", C_INK);
+    delay(1300);
+    renderPage();
+    return;
+  }
+
+  int cleared = doc["cleared"] | 0;
+  // 用服务端回的数字，不用本地猜：本地只知道"我看到的那几条"，
+  // 而清全量可能连没显示出来的也一起清了。
+  snap.unread = doc["unread"] | 0;
+  for (int i = 0; i < snap.itemCount; i++) snap.items[i].isRead = true;
+  // 立刻落盘。否则断电重启后从缓存里读回旧未读数，红点又亮起来，
+  // 看起来像"清了个假的"。
+  saveSnapshotCache();
+
+  toastBox(String(cleared) + " CLEARED", "red dot is gone", C_ACCENT);
+  delay(1200);
+  renderPage();
+}
+
 // 坐标层可用时，一次点按按 y 分带派活。x 暂时用不上，留着给以后左右滑。
 void handleZoneTap(int x, int y) {
   (void)x;
   g_lastInputAt = millis();
   if (y < ZONE_CHECKIN_END) {
-    doCheckIn();
+    // 同一块区域在不同页干不同的事：这一屏上最该做的动作本来就不一样。
+    // 在通知列表上签到是错的，在积分页上清红点也是错的。
+    if (g_page == PAGE_NOTICE) {
+      markAllRead();
+    } else {
+      doCheckIn();
+    }
   } else if (y < ZONE_NEXT_END) {
     nextPage();
   } else {
@@ -2780,6 +2888,9 @@ void logStatus() {
        WiFi.localIP().toString().c_str(), g_wifiFailed ? 1 : 0);
   LOGF("token=%s len=%u\n", g_token.length() ? "yes" : "no", (unsigned)g_token.length());
   LOGF("snap.valid=%d balance=%d unread=%d\n", snap.valid ? 1 : 0, snap.balance, snap.unread);
+  // 名次与本次增量：屏幕第 1 屏最后一行和首页那笔 "+N K" 都靠这两个数，
+  // 串口这一行能直接证明服务端给的字段解出来了。
+  LOGF("rank=%d/%d delta=%+d\n", snap.rank, snap.rankTotal, snap.balanceDelta);
   // 水位线与提醒窗口：unread 是"有多少没读"，seen 是"最后见过哪条"，
   // attn=1 表示此刻正处在自动亮起的那 20 秒里。
   LOGF("notice unread=%d latest=%d seen=%u attn=%d nextPoll=%lds\n", snap.unread,
@@ -3062,6 +3173,7 @@ void loop() {
   // g 读回正文像素，a 读回未读角标像素，k 统计眨眼比例，m 反推呼吸位移，
   // b 强制闭眼，n 整屏回传，w 扫 2.4GHz，u 改服务地址，i 触发配对，
   // o 查一次 OTA，v 验签自检，l 切 TLS 严格/宽松，x 单次跳过验签，
+  // j 清红点（标记全部通知已读），
   // 其它任意字符回状态报告。
   if (Serial.available()) {
     int c = Serial.peek();
@@ -3094,6 +3206,10 @@ void loop() {
 #else
       LOGF("[sig] compiled out (OTA_ENABLED=0)\n");
 #endif
+    } else if (c == 'j' || c == 'J') {
+      // 清红点。和点通知页上带是同一个动作，只是不用真的去点（板上没校准
+      // 坐标时点不到上带之外的东西，串口这条是保底通路）。
+      markAllRead();
     } else if (c == 'l' || c == 'L') {
       // TLS 严格/宽松切换，写 NVS 持久。只在"站点换了 CA，OTA 也被卡住"时用：
       // 宽松档不校验证书，链路上任何人可以伪装成服务端。

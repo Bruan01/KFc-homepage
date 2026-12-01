@@ -13,6 +13,7 @@ urlpatterns = [
     path("api/terminal/summary", views.summary),
     path("api/terminal/checkin", views.checkin),
     path("api/terminal/textboard", views.textboard),
+    path("api/terminal/notifications/read", views.notifications_read),
     path("api/terminal/firmware/latest", views.firmware_latest),
     path("api/terminal/firmware/download", views.firmware_download),
     path("api/terminal/firmware/report", views.firmware_report),
