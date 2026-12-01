@@ -138,14 +138,24 @@ def get_particles():
     return _PARTICLES
 
 
-def shade_triangles(parts, eye, target, explode):
-    """Blinn-Phong + Fresnel + 环境反射着色，返回可直接绘制的多边形/颜色。"""
+def shade_triangles(parts, eye, target, explode, offsets=None):
+    """Blinn-Phong + Fresnel + 环境反射着色，返回可直接绘制的多边形/颜色。
+
+    offsets: 可选，{部件名: (dx, dy, dz)}，按 explode 缩放的分离方向。
+    默认沿 Z 轴展开（后壳 +Z、前框 -Z）。
+    """
     eye = np.array(eye, dtype=np.float64)
     depths, polys, rgbs = [], [], []
     for name in PART_ORDER:
         t = parts[name].copy()
-        off = {"back_box": 1, "partition": 0, "front_bezel": -1}[name] * explode
-        t[:, :, 2] += off
+        if offsets is None:
+            off = {"back_box": 1, "partition": 0, "front_bezel": -1}[name] * explode
+            t[:, :, 2] += off
+        else:
+            dx, dy, dz = offsets[name]
+            t[:, :, 0] += dx * explode
+            t[:, :, 1] += dy * explode
+            t[:, :, 2] += dz * explode
         n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
         nn = normalize(n)
         cent = t.mean(axis=1)

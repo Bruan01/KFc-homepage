@@ -68,10 +68,10 @@ HTML = r"""<!DOCTYPE html>
 <div id="view"></div>
 <div id="panel">
   <h1>KFlow Terminal 外壳</h1>
-  <p>63 × 105 × 68 mm · 三个件可单独显示或拆解查看</p>
+  <p>58 × 100 × 66.0 mm · 三个件可单独显示或拆解查看</p>
   <p id="build-stamp" style="font-size:10px;color:#2f6db5;font-weight:600">构建于 __STAMP__</p>
   <div class="chips" id="chips"></div>
-  <div class="row"><label>拆解距离</label><input id="explode" type="range" min="0" max="120" value="45"></div>
+  <div class="row"><label>拆解距离</label><input id="explode" type="range" min="0" max="90" value="32"></div>
   <div class="row"><label>自动旋转</label><input id="spin" type="checkbox"></div>
 </div>
 <div id="status"></div>
@@ -104,7 +104,7 @@ function parseSTL(b64) {
 var scene = new THREE.Scene();
 scene.background = new THREE.Color(0xf4f6f9);
 var camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 1, 5000);
-camera.position.set(200, 150, -210);   // 从正面（开窗侧）斜看，雕刻文字正立可读
+camera.position.set(175, 145, -190);   // 从正面（开窗侧）斜看，雕刻文字正立可读
 var renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
@@ -122,7 +122,7 @@ var fill = new THREE.DirectionalLight(0xffffff, 0.3);
 fill.position.set(-150, 60, 140); scene.add(fill);
 
 var grid = new THREE.GridHelper(400, 40, 0xc4ccd6, 0xdde3ea);
-grid.position.set(31, -1, 34); scene.add(grid);
+grid.position.set(29, -1, 32); scene.add(grid);
 
 var meshes = [];
 PARTS.forEach(function (p, idx) {

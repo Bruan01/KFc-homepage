@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>KFlow Terminal — Instrument Film</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <!-- 字体由 HyperFrames 编译期注入本地 @font-face，避免运行时网络请求阻塞页面 idle -->
+    <style>
+      :root {
+        --stage: #05070b;
+        --stage-2: #0b1016;
+        --paper: #f2f1ea;
+        --muted: #8a939b;
+        --accent: #3fbf8f;
+        --alert: #e23b2e;
+        --rule: #243038;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--stage);
+      }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--stage);
+        font-family: "Montserrat", sans-serif; /* 中文交给系统默认 CJK 字体，避免声明未打包的字体族 */
+        color: var(--paper);
+      }
+
+      .scene {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        transform-origin: 50% 50%;
+      }
+      .scene video {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      #s2,
+      #s3,
+      #s4 {
+        opacity: 0;
+      }
+
+      /* ---------- 仪器边框 ---------- */
+      .hud {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        z-index: 40;
+      }
+      .hud .edge {
+        position: absolute;
+        background: var(--rule);
+        opacity: 0.55;
+      }
+      .hud .edge.t {
+        left: 0;
+        right: 0;
+        top: 54px;
+        height: 1px;
+        transform-origin: 0 0;
+      }
+      .hud .edge.b {
+        left: 0;
+        right: 0;
+        bottom: 54px;
+        height: 1px;
+        transform-origin: 100% 0;
+      }
+      .hud .brand {
+        position: absolute;
+        left: 54px;
+        top: 22px;
+        font-size: 15px;
+        letter-spacing: 0.34em;
+        color: var(--muted);
+        font-weight: 600;
+      }
+      .hud .meta {
+        position: absolute;
+        right: 54px;
+        top: 22px;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 14px;
+        letter-spacing: 0.14em;
+        color: var(--muted);
+      }
+      .hud .count {
+        position: absolute;
+        left: 54px;
+        bottom: 20px;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 14px;
+        letter-spacing: 0.16em;
+        color: var(--muted);
+      }
+      .hud .count b {
+        color: var(--accent);
+        font-weight: 400;
+      }
+      .hud .foot {
+        position: absolute;
+        right: 54px;
+        bottom: 20px;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 14px;
+        letter-spacing: 0.14em;
+        color: var(--muted);
+      }
+
+      /* ---------- 通用排版 ---------- */
+      .copy {
+        position: absolute;
+        left: 110px;
+        top: 300px;
+        width: 720px;
+      }
+      .kicker {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 15px;
+        letter-spacing: 0.26em;
+        color: var(--accent);
+        margin-bottom: 26px;
+      }
+      .kicker s {
+        display: block;
+        width: 46px;
+        height: 1px;
+        background: var(--accent);
+        opacity: 0.85;
+      }
+      h1 {
+        font-size: 118px;
+        line-height: 0.94;
+        font-weight: 800;
+        letter-spacing: -0.035em;
+      }
+      h1 em {
+        font-style: normal;
+        color: var(--accent);
+      }
+      .sub {
+        margin-top: 30px;
+        font-size: 30px;
+        line-height: 1.42;
+        font-weight: 500;
+        color: #cfd5d2;
+        letter-spacing: -0.01em;
+        max-width: 660px;
+      }
+      .rule {
+        width: 100%;
+        height: 1px;
+        background: var(--rule);
+        transform-origin: 0 50%;
+        margin: 42px 0 30px;
+      }
+
+      /* ---------- 规格条 ---------- */
+      .specs {
+        display: flex;
+        gap: 0;
+      }
+      .specs div {
+        padding-right: 46px;
+        margin-right: 46px;
+        border-right: 1px solid var(--rule);
+      }
+      .specs div:last-child {
+        border-right: 0;
+        padding-right: 0;
+        margin-right: 0;
+      }
+      .specs b {
+        display: block;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 26px;
+        font-weight: 400;
+        color: var(--paper);
+        letter-spacing: 0.02em;
+      }
+      .specs span {
+        display: block;
+        margin-top: 9px;
+        font-size: 15px;
+        letter-spacing: 0.16em;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+
+      /* ---------- 第二幕：部件清单 ---------- */
+      .parts {
+        position: absolute;
+        left: 110px;
+        top: 452px;
+        width: 690px;
+      }
+      .parts .row {
+        border-top: 1px solid var(--rule);
+        padding: 26px 0 24px;
+        display: flex;
+        align-items: baseline;
+        gap: 22px;
+      }
+      .parts .row:last-child {
+        border-bottom: 1px solid var(--rule);
+      }
+      .parts .idx {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 15px;
+        color: var(--accent);
+        width: 34px;
+        flex: none;
+        letter-spacing: 0.1em;
+      }
+      .parts .nm {
+        font-size: 40px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        flex: 1;
+      }
+      .parts .st {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 15px;
+        color: var(--muted);
+        text-align: right;
+        letter-spacing: 0.08em;
+        line-height: 1.5;
+      }
+
+      /* ---------- 第三幕：遥测面板 ---------- */
+      .tele {
+        position: absolute;
+        left: 856px;
+        top: 236px;
+        width: 900px;
+      }
+      .tele .cap {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 15px;
+        letter-spacing: 0.24em;
+        color: var(--accent);
+        margin-bottom: 30px;
+      }
+      .tele .ln {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--rule);
+        padding: 19px 0 17px;
+      }
+      .tele .ln i {
+        font-style: normal;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 17px;
+        letter-spacing: 0.18em;
+        color: var(--muted);
+      }
+      .tele .ln b {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 34px;
+        font-weight: 400;
+        color: var(--paper);
+        letter-spacing: 0.02em;
+      }
+      .tele .ln b u {
+        text-decoration: none;
+        font-size: 17px;
+        color: var(--muted);
+        margin-left: 10px;
+        letter-spacing: 0.12em;
+      }
+      .tele .ln.hot b {
+        color: var(--accent);
+      }
+      .strip {
+        display: flex;
+        gap: 14px;
+        margin-top: 44px;
+      }
+      .strip img {
+        width: 92px;
+        height: 123px;
+        object-fit: cover;
+        border: 1px solid #2c3a42;
+        filter: saturate(0.9);
+      }
+      .strip .note {
+        align-self: flex-end;
+        margin-left: 12px;
+        font-size: 16px;
+        color: var(--muted);
+        letter-spacing: 0.06em;
+        line-height: 1.5;
+      }
+
+      /* ---------- 第四幕：落版 ---------- */
+      .lock {
+        position: absolute;
+        left: 110px;
+        bottom: 176px;
+        width: 820px;
+      }
+      .lock .mark {
+        font-size: 132px;
+        font-weight: 800;
+        letter-spacing: -0.05em;
+        line-height: 0.9;
+      }
+      .lock .bar {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        margin: 26px 0 22px;
+      }
+      .lock .bar s {
+        display: block;
+        flex: 1;
+        height: 1px;
+        background: var(--rule);
+      }
+      .lock .bar span {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 16px;
+        letter-spacing: 0.3em;
+        color: var(--accent);
+      }
+      .lock .tag {
+        font-size: 30px;
+        color: #c9cfcc;
+        letter-spacing: -0.005em;
+        font-weight: 500;
+      }
+
+      .grain {
+        position: absolute;
+        inset: 0;
+        z-index: 45;
+        pointer-events: none;
+        opacity: 0.05;
+        background-image: radial-gradient(rgba(255, 255, 255, 0.7) 0.5px, transparent 0.5px);
+        background-size: 3px 3px;
+      }
+      .vign {
+        position: absolute;
+        inset: 0;
+        z-index: 44;
+        pointer-events: none;
+        background: radial-gradient(
+          ellipse at 52% 46%,
+          rgba(0, 0, 0, 0) 46%,
+          rgba(0, 0, 0, 0.55) 100%
+        );
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="kflow-terminal"
+      data-start="0"
+      data-duration="17.2"
+      data-width="1920"
+      data-height="1080"
+    >
+      <!-- ================= 第一幕 亮相 ================= -->
+      <section class="scene" id="s1">
+        <video
+          id="v1"
+          data-start="0"
+          data-duration="4.4"
+          data-track-index="0"
+          src="assets/hero/ch1.mp4"
+          muted
+          playsinline
+        ></video>
+        <div class="copy">
+          <div class="kicker" id="s1k" data-layout-ignore><s></s>DESKTOP TERMINAL · v0.15</div>
+          <h1 id="s1h1">一块只属于<br /><em>你的小屏</em></h1>
+          <p class="sub" id="s1sub">
+            ESP32-S3 竖屏终端。<br />积分、未读、社区，抬眼即见。
+          </p>
+          <div class="rule" id="s1rule"></div>
+          <div class="specs" id="s1specs">
+            <div><b>240 × 320</b><span data-layout-ignore>ILI9341</span></div>
+            <div><b>63 × 105</b><span data-layout-ignore>mm · 桌面</span></div>
+            <div><b>3 个月</b><span data-layout-ignore>不充电</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 第二幕 解构 ================= -->
+      <section class="scene" id="s2">
+        <video
+          id="v2"
+          data-start="4"
+          data-duration="4.6"
+          data-track-index="1"
+          src="assets/hero/ch2.mp4"
+          muted
+          playsinline
+        ></video>
+        <div class="copy" style="top: 210px">
+          <div class="kicker" id="s2k" data-layout-ignore><s></s>CHAPTER 02 · 解构</div>
+          <h1 id="s2h1" style="font-size: 68px">三层，<br />装进 <em>63 mm</em></h1>
+        </div>
+        <div class="parts">
+          <div class="row" id="s2r1">
+            <div class="idx">01</div>
+            <div class="nm">亚克力前面板</div>
+            <div class="st" data-layout-ignore>front_bezel.stl<br />48 × 80 开窗</div>
+          </div>
+          <div class="row" id="s2r2">
+            <div class="idx">02</div>
+            <div class="nm">绝缘隔板</div>
+            <div class="st" data-layout-ignore>partition.stl<br />隔开两侧排针</div>
+          </div>
+          <div class="row" id="s2r3">
+            <div class="idx">03</div>
+            <div class="nm">后壳</div>
+            <div class="st" data-layout-ignore>back_box.stl<br />顶部走线口</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 第三幕 渲染测试 ================= -->
+      <section class="scene" id="s3">
+        <video
+          id="v3"
+          data-start="8.2"
+          data-duration="5"
+          data-track-index="2"
+          src="assets/hero/ch3.mp4"
+          muted
+          playsinline
+        ></video>
+        <div class="tele">
+          <div class="cap" id="s3cap" data-layout-ignore>LVGL RENDER PROBE · ON DEVICE</div>
+          <div class="ln hot" id="s3l1"><i data-layout-ignore>REFRESH</i><b>60<u>FPS</u></b></div>
+          <div class="ln" id="s3l2"><i data-layout-ignore>FLUSH</i><b>0.7<u>MS</u></b></div>
+          <div class="ln" id="s3l3"><i data-layout-ignore>DIRTY REGION</i><b>1<u>%</u></b></div>
+          <div class="ln" id="s3l4"><i data-layout-ignore>COLOR DEPTH</i><b>1<u>BPP</u></b></div>
+          <div class="ln" id="s3l5"><i data-layout-ignore>CHINESE GLYPHS</i><b>3 000<u>+</u></b></div>
+          <div class="strip" id="s3strip">
+            <img src="assets/screens/screen-splash.png" alt="" />
+            <img src="assets/screens/screen-home.png" alt="" />
+            <img src="assets/screens/screen-stats.png" alt="" />
+            <img src="assets/screens/screen-notice.png" alt="" />
+            <img src="assets/screens/screen-murmur.png" alt="" />
+            <img src="assets/screens/screen-topic.png" alt="" />
+            <div class="note" data-layout-ignore>六屏全部由固件<br />真实绘制</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 第四幕 落版 ================= -->
+      <section class="scene" id="s4">
+        <video
+          id="v4"
+          data-start="12.8"
+          data-duration="4.4"
+          data-track-index="3"
+          src="assets/hero/ch4.mp4"
+          muted
+          playsinline
+        ></video>
+        <div class="lock">
+          <div class="mark" id="s4mark">KFLOW</div>
+          <div class="bar" id="s4bar"><s></s><span>TERMINAL</span><s></s></div>
+          <div class="tag" id="s4tag">一块屏，一个账号，<br />一个安静的承诺。</div>
+        </div>
+      </section>
+
+      <!-- ================= 全局叠加 ================= -->
+      <div class="vign"></div>
+      <div class="grain"></div>
+      <div class="hud">
+        <div class="edge t" id="hudT"></div>
+        <div class="edge b" id="hudB"></div>
+        <div class="brand" id="hudBrand" data-layout-ignore>KFLOW</div>
+        <div class="meta" id="hudMeta" data-layout-ignore>REAL STL · REAL FIRMWARE · 1920×1080</div>
+        <div class="count" id="hudCount" data-layout-ignore><b>01</b> / 04</div>
+        <div class="foot" id="hudFoot" data-layout-ignore>ESP32-S3 · ILI9341</div>
+      </div>
+
+      <audio
+        id="score"
+        data-start="0"
+        data-duration="17.2"
+        data-track-index="9"
+        data-volume="0.85"
+        src="assets/audio/score.wav"
+      ></audio>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const q = (s) => document.querySelector(s);
+      const qa = (s) => Array.from(document.querySelectorAll(s));
+
+      const tl = gsap.timeline({ paused: true });
+
+      /* ---------------- 全局 HUD ---------------- */
+      tl.from("#hudBrand", { autoAlpha: 0, y: -10, duration: 0.7, ease: "power2.out" }, 0.15)
+        .from("#hudMeta", { autoAlpha: 0, y: -10, duration: 0.7, ease: "power2.out" }, 0.3)
+        .from("#hudFoot", { autoAlpha: 0, y: 10, duration: 0.7, ease: "power2.out" }, 0.4)
+        .fromTo("#hudT", { scaleX: 0 }, { scaleX: 1, duration: 1.1, ease: "power3.inOut" }, 0.2)
+        .fromTo("#hudB", { scaleX: 0 }, { scaleX: 1, duration: 1.1, ease: "power3.inOut" }, 0.35);
+
+      /* ---------------- 第一幕 ---------------- */
+      tl.from("#s1k", { autoAlpha: 0, x: -22, duration: 0.8, ease: "expo.out" }, 0.45)
+        .from(
+          "#s1h1",
+          { autoAlpha: 0, y: 34, duration: 1.15, ease: "expo.out" },
+          0.6,
+        )
+        .from("#s1sub", { autoAlpha: 0, y: 22, duration: 0.9, ease: "power3.out" }, 1.0)
+        .fromTo("#s1rule", { scaleX: 0 }, { scaleX: 1, duration: 1.0, ease: "power3.inOut" }, 1.15)
+        .from(
+          "#s1specs > div",
+          { autoAlpha: 0, y: 18, duration: 0.75, ease: "power3.out", stagger: 0.1 },
+          1.35,
+        )
+        .to("#s1 .copy", { y: -10, duration: 3.2, ease: "none" }, 1.6);
+
+      /* ---------------- 第一幕 → 第二幕 ---------------- */
+      // 先压黑再入场：避免两层画面叠加成重影
+      tl.to("#s1", { autoAlpha: 0, scale: 0.97, filter: "blur(8px)", duration: 0.26, ease: "power2.in" }, 3.94)
+        .fromTo(
+          "#s2",
+          { autoAlpha: 0, scale: 1.06, filter: "blur(14px)" },
+          { autoAlpha: 1, scale: 1, filter: "blur(0px)", duration: 0.6, ease: "power2.out" },
+          4.18,
+        );
+
+      /* ---------------- 第二幕内容 ---------------- */
+      tl.from("#s2k", { autoAlpha: 0, x: -22, duration: 0.7, ease: "expo.out" }, 4.42)
+        .from("#s2h1", { autoAlpha: 0, y: 26, duration: 0.95, ease: "expo.out" }, 4.55)
+        .from(
+          "#s2 .row",
+          { autoAlpha: 0, x: -26, duration: 0.8, ease: "power3.out", stagger: 0.13 },
+          4.78,
+        )
+        .to("#s2 .parts", { y: -12, duration: 3.0, ease: "none" }, 5.0);
+
+      /* ---------------- 第二幕 → 第三幕（推进） ---------------- */
+      tl.to("#s2", { autoAlpha: 0, scale: 0.93, filter: "blur(10px)", duration: 0.28, ease: "power2.in" }, 8.12)
+        .fromTo(
+          "#s3",
+          { autoAlpha: 0, scale: 1.14, filter: "blur(16px)" },
+          { autoAlpha: 1, scale: 1, filter: "blur(0px)", duration: 0.66, ease: "power2.out" },
+          8.38,
+        );
+
+      /* ---------------- 第三幕内容 ---------------- */
+      tl.from("#s3cap", { autoAlpha: 0, y: 14, duration: 0.6, ease: "power2.out" }, 8.62)
+        .from(
+          "#s3 .ln",
+          { autoAlpha: 0, y: 16, duration: 0.55, ease: "power3.out", stagger: 0.085 },
+          8.76,
+        )
+        .from(
+          "#s3strip img",
+          { autoAlpha: 0, y: 26, duration: 0.6, ease: "power3.out", stagger: 0.055 },
+          9.5,
+        )
+        .from("#s3strip .note", { autoAlpha: 0, duration: 0.6, ease: "power2.out" }, 9.95);
+
+      /* ---------------- 第三幕 → 第四幕（收光） ---------------- */
+      tl.to("#s3", { autoAlpha: 0, scale: 0.985, filter: "blur(6px)", duration: 0.26, ease: "power2.in" }, 12.72)
+        .fromTo(
+          "#s4",
+          { autoAlpha: 0, scale: 1.05, filter: "blur(12px)" },
+          { autoAlpha: 1, scale: 1, filter: "blur(0px)", duration: 0.7, ease: "power2.out" },
+          12.98,
+        );
+
+      /* ---------------- 第四幕落版 ---------------- */
+      tl.from("#s4mark", { autoAlpha: 0, y: 30, duration: 1.05, ease: "expo.out" }, 13.22)
+        .fromTo("#s4bar s", { scaleX: 0 }, { scaleX: 1, duration: 0.9, ease: "power3.inOut", stagger: 0.1 }, 13.6)
+        .from("#s4bar span", { autoAlpha: 0, duration: 0.7, ease: "power2.out" }, 13.78)
+        .from("#s4tag", { autoAlpha: 0, y: 20, duration: 0.9, ease: "power3.out" }, 14.0);
+
+      /* ---------------- 章节计数 ---------------- */
+      const cnt = q("#hudCount");
+      tl.call(() => (cnt.innerHTML = "<b>01</b> / 04"), [], 0);
+      tl.call(() => (cnt.innerHTML = "<b>02</b> / 04"), [], 4.05);
+      tl.call(() => (cnt.innerHTML = "<b>03</b> / 04"), [], 8.25);
+      tl.call(() => (cnt.innerHTML = "<b>04</b> / 04"), [], 12.8);
+
+      /* ---------------- 收尾淡出（仅最终幕允许） ---------------- */
+      tl.to("#s4 .lock", { y: -10, duration: 1.2, ease: "power1.inOut" }, 15.9);
+      tl.to("#root", { autoAlpha: 0, duration: 0.42, ease: "power2.inOut" }, 16.78);
+
+      window.__timelines["kflow-terminal"] = tl;
+    </script>
+  </body>
+</html>

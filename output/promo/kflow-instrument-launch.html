@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KFlow Terminal — 发布片</title>
+    <style>
+      :root {
+        --stage: #05070b;
+        --paper: #f2f1ea;
+        --muted: #8a939b;
+        --accent: #3fbf8f;
+        --rule: #1b242b;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        background: var(--stage);
+        color: var(--paper);
+        font-family: "Montserrat", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 48px 24px;
+        gap: 28px;
+      }
+      .frame {
+        width: min(1200px, 100%);
+      }
+      .top {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        border-bottom: 1px solid var(--rule);
+        padding-bottom: 14px;
+        margin-bottom: 18px;
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+        font-size: 12px;
+        letter-spacing: 0.22em;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+      .top b {
+        color: var(--paper);
+        font-weight: 600;
+        letter-spacing: 0.3em;
+      }
+      .stage {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        background: #000;
+        border: 1px solid var(--rule);
+        overflow: hidden;
+      }
+      video {
+        width: 100%;
+        height: 100%;
+        display: block;
+        object-fit: cover;
+      }
+      .cover {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        padding: 44px;
+        background: linear-gradient(to top, rgba(5, 7, 11, 0.92) 0%, rgba(5, 7, 11, 0.25) 55%, rgba(5, 7, 11, 0) 100%);
+        cursor: pointer;
+        transition: opacity 0.35s ease;
+      }
+      .cover.hide {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .cover h1 {
+        font-size: clamp(28px, 4.4vw, 58px);
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        line-height: 1.05;
+      }
+      .cover h1 em {
+        font-style: normal;
+        color: var(--accent);
+      }
+      .cover p {
+        margin-top: 14px;
+        font-size: 15px;
+        color: #c3cac7;
+        letter-spacing: 0.02em;
+      }
+      .play {
+        margin-top: 26px;
+        display: inline-flex;
+        align-items: center;
+        gap: 14px;
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+        font-size: 13px;
+        letter-spacing: 0.24em;
+        color: var(--paper);
+      }
+      .play i {
+        width: 46px;
+        height: 46px;
+        border: 1px solid var(--accent);
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        position: relative;
+      }
+      .play i::after {
+        content: "";
+        border-left: 11px solid var(--accent);
+        border-top: 7px solid transparent;
+        border-bottom: 7px solid transparent;
+        margin-left: 3px;
+      }
+      .bar {
+        display: flex;
+        gap: 8px;
+        margin-top: 16px;
+      }
+      .bar button {
+        flex: 1;
+        background: transparent;
+        border: 1px solid var(--rule);
+        color: var(--muted);
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+        font-size: 11px;
+        letter-spacing: 0.16em;
+        padding: 11px 6px;
+        cursor: pointer;
+        transition: 0.2s;
+        position: relative;
+        overflow: hidden;
+      }
+      .bar button:hover {
+        color: var(--paper);
+        border-color: #34424b;
+      }
+      .bar button.on {
+        color: var(--accent);
+        border-color: var(--accent);
+      }
+      .bar button span {
+        display: block;
+        font-family: inherit;
+        font-size: 10px;
+        opacity: 0.55;
+        margin-top: 4px;
+      }
+      .foot {
+        display: flex;
+        justify-content: space-between;
+        margin-top: 14px;
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+        font-size: 11px;
+        letter-spacing: 0.14em;
+        color: var(--muted);
+      }
+      .foot .keys b {
+        color: #b9c2c0;
+        font-weight: 400;
+        border: 1px solid var(--rule);
+        padding: 2px 6px;
+        margin: 0 4px 0 10px;
+        border-radius: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="frame">
+      <div class="top">
+        <b>KFLOW · TERMINAL</b>
+        <div>INSTRUMENT FILM · 00:17</div>
+      </div>
+
+      <div class="stage" id="stage">
+        <video id="v" src="KFLOW_Terminal_Instrument.mp4" poster="film-poster.jpg" playsinline preload="metadata"></video>
+        <div class="cover" id="cover">
+          <h1>一块只属于<em>你的小屏</em></h1>
+          <p>ESP32-S3 · 240×320 · 三层外壳 · 六屏固件 · 全部源自项目真机素材</p>
+          <div class="play"><i></i>点击播放</div>
+        </div>
+      </div>
+
+      <div class="bar" id="chapters">
+        <button data-t="0">01 亮相<span>00:00</span></button>
+        <button data-t="4">02 解构<span>00:04</span></button>
+        <button data-t="8.2">03 渲染测试<span>00:08</span></button>
+        <button data-t="12.8">04 落版<span>00:13</span></button>
+      </div>
+
+      <div class="foot">
+        <div class="keys">
+          <b>空格</b>播放/暂停<b>←→</b>切章<b>F</b>全屏
+        </div>
+        <div id="tm">00:00 / 00:17</div>
+      </div>
+    </div>
+
+    <script>
+      const v = document.getElementById("v");
+      const cover = document.getElementById("cover");
+      const stage = document.getElementById("stage");
+      const tm = document.getElementById("tm");
+      const btns = [...document.querySelectorAll("#chapters button")];
+      const CUTS = [0, 4, 8.2, 12.8, 17.2];
+      const fmt = (s) => "00:" + String(Math.max(0, Math.floor(s))).padStart(2, "0");
+
+      function play() {
+        cover.classList.add("hide");
+        v.play();
+      }
+      cover.addEventListener("click", play);
+      v.addEventListener("ended", () => {
+        cover.classList.remove("hide");
+        v.currentTime = 0;
+      });
+      v.addEventListener("timeupdate", () => {
+        tm.textContent = fmt(v.currentTime) + " / 00:17";
+        const i = CUTS.findIndex((t, k) => v.currentTime >= t && v.currentTime < CUTS[k + 1]);
+        btns.forEach((b, k) => b.classList.toggle("on", k === i));
+      });
+      btns.forEach((b) =>
+        b.addEventListener("click", () => {
+          v.currentTime = Number(b.dataset.t);
+          play();
+        }),
+      );
+      stage.addEventListener("click", (e) => {
+        if (e.target === v) v.paused ? play() : v.pause();
+      });
+      addEventListener("keydown", (e) => {
+        if (e.code === "Space") {
+          e.preventDefault();
+          v.paused ? play() : v.pause();
+        }
+        if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
+          const i = CUTS.findIndex((t, k) => v.currentTime >= t && v.currentTime < CUTS[k + 1]);
+          const n = Math.min(btns.length - 1, Math.max(0, i + (e.code === "ArrowRight" ? 1 : -1)));
+          v.currentTime = Number(btns[n].dataset.t);
+          play();
+        }
+        if (e.key.toLowerCase() === "f") {
+          document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen();
+        }
+      });
+    </script>
+  </body>
+</html>

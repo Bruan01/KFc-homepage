@@ -63,3 +63,14 @@ output/promo/_*.mp4
 output/promo/_*.txt
 output/promo/check-*.png
 output/promo/cine-check-*.png
+# make_audio.py 的原始输出，成片用 film/assets/audio/score.wav
+output/promo/launch-sound.wav
+
+# 外壳模型查看器的迭代副本（最新版固定为 viewer.html）
+hardware/case/viewer_v*.html
+
+# HyperFrames 工程的运行时缓存与依赖
+output/promo/film/.hyperframes/
+output/promo/film/.transcode-cache/
+output/promo/film/node_modules/
+output/promo/film/dist/
