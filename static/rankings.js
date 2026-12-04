@@ -1,8 +1,12 @@
 /* KFlow rankings page: site, external, creators, and model boards. */
 (() => {
-  const state = { sitePeriod: "weekly", externalSource: "all", modelBoard: "overall" };
+  const state = {
+    sitePeriod: "weekly", externalSource: "all", modelBoard: "overall",
+    provider: "llm-stats", arenaBoard: "text", arenaPage: 1, arenaItems: [],
+  };
   let accountStatus;
   let modelRequest;
+  let arenaRequest;
 
   function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
@@ -398,10 +402,10 @@
     },
   };
 
-  function modelIcon(item) {
+  function modelIcon(item, iconUrl = item.icon_url) {
     const initial = Array.from((item.organization || item.name).trim())[0]?.toUpperCase() || "—";
     const icon = el("span", { className: "model-rank-icon", "aria-hidden": "true", textContent: initial });
-    if (item.icon_url) {
+    if (iconUrl) {
       icon.classList.add("has-image");
       icon.replaceChildren(el("img", {
         alt: "", width: "18", height: "18", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer",
@@ -409,7 +413,7 @@
           icon.classList.remove("has-image");
           icon.textContent = initial;
         },
-        src: item.icon_url,
+        src: iconUrl,
       }));
     }
     return icon;
@@ -483,6 +487,270 @@
     }
   }
 
+  const arenaGroups = [
+    ["Agent", [
+      ["agent", "Agent 综合榜", "评估模型在真实任务中完成工作、使用工具和遵循指令的表现。"],
+      ["alignment", "对齐指数", "衡量 Agent 在真实会话中的擅自行动、虚假归因和谎报完成情况。"],
+    ]],
+    ["对话评测", [
+      ["text", "文本对话", "基于用户双盲投票，比较模型的对话能力。此榜采用风格控制评分。"],
+      ["vision", "视觉多模态", "比较模型对图片和视觉信息的理解能力。此榜采用风格控制评分。"],
+      ["search", "搜索增强", "比较模型搜索网页并结合外部资料回答问题的能力。"],
+      ["document", "文档理解", "比较模型从长文档中提取、理解和归纳信息的能力。"],
+    ]],
+    ["代码", [
+      ["webdev", "前端开发", "比较模型将文字需求实现为可运行网页的能力。"],
+      ["image-to-webdev", "图生网页", "比较模型根据截图或设计稿生成可运行网页的能力。"],
+    ]],
+    ["图像", [
+      ["text-to-image", "文生图", "比较模型根据文字提示生成图像的表现。"],
+      ["image-edit", "图像编辑", "比较模型按指令修改已有图像的表现。"],
+    ]],
+    ["视频", [
+      ["text-to-video", "文生视频", "比较模型根据文字提示生成视频的表现。"],
+      ["image-to-video", "图生视频", "比较模型将静态图片转化为视频的表现。"],
+      ["video-edit", "视频编辑", "比较模型按指令修改已有视频的表现。"],
+    ]],
+  ];
+  const arenaBoards = new Map(arenaGroups.flatMap(([, boards]) =>
+    boards.map(([board, label, description]) => [board, { label, description }])));
+  const arenaOrganizationIcons = {
+    "openai": "openai",
+    "google": "google-color",
+    "anthropic": "claude-color",
+    "alibaba": "alibaba-color",
+    "xai": "grok",
+    "meta": "meta-color",
+    "deepseek": "deepseek-color",
+    "mistral": "mistral-color",
+    "bytedance": "bytedance-color",
+    "zai": "zai",
+    "minimax": "minimax-color",
+    "moonshot": "kimi-color",
+    "tencent": "tencent-color",
+    "xiaomi": "xiaomimimo",
+    "bfl": "flux",
+    "nvidia": "nvidia-color",
+    "stepfun": "stepfun-color",
+    "kling": "kling-color",
+    "allenai": "ai2-color",
+    "ibm": "ibm",
+    "microsoft": "microsoft-color",
+    "microsoft-ai": "microsoft-color",
+    "reve": "reve",
+    "luma-ai": "luma-color",
+    "cohere": "cohere-color",
+    "baidu": "baidu-color",
+    "recraft": "recraft",
+    "upstage": "upstage-color",
+    "ideogram": "ideogram",
+    "krea": "krea",
+    "runway": "runway",
+    "reflection": "reflection-color",
+    "inception-ai": "inception",
+    "shengshu": "vidu-color",
+    "ant-group": "antgroup-color",
+    "llava": "llava-color",
+    "perplexity": "perplexity-color",
+    "poolside": "poolside-color",
+    "pixverse": "pixverse-color",
+    "lightricks": "lightricks",
+    "pika": "pika",
+    "zeroone-ai": "zeroone-color",
+    "kwaikat": "kwaikat",
+    "arcee-ai": "arcee-color",
+    "stability-ai": "stability-color",
+  };
+  const arenaFamilyIcons = [
+    ["openai", "sora", "sora-color"],
+    ["google", "gemini", "gemini-color"],
+    ["alibaba", "qwen", "qwen-color"],
+    ["bytedance", "doubao", "doubao-color"],
+    ["tencent", "hunyuan", "hunyuan-color"],
+    ["amazon", "amazon nova", "nova-color"],
+    ["amazon", "nova", "nova-color"],
+  ];
+  const arenaPageSize = 20;
+  const arenaNumber = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 });
+  const get = (id) => document.getElementById(id);
+
+  function setRankingsUrl(tab) {
+    const url = new URL(location.href);
+    url.searchParams.set("tab", tab);
+    if (tab === "models" && state.provider === "arena") {
+      url.searchParams.set("provider", "arena");
+      url.searchParams.set("arena_board", state.arenaBoard);
+      url.searchParams.delete("board");
+    } else {
+      url.searchParams.delete("provider");
+      url.searchParams.delete("arena_board");
+      if (tab === "models" && state.modelBoard === "coding") url.searchParams.set("board", "coding");
+      else url.searchParams.delete("board");
+    }
+    history.replaceState(history.state, "", url);
+  }
+
+  function arenaIconUrl(item) {
+    const organization = item.organization.trim().toLowerCase();
+    const name = item.name.toLowerCase();
+    const family = arenaFamilyIcons.find(([provider, prefix]) => provider === organization && name.startsWith(prefix));
+    const icon = family?.[2] ?? (Object.hasOwn(arenaOrganizationIcons, organization) ? arenaOrganizationIcons[organization] : "");
+    return icon ? `/static/model-icons/${icon}.svg` : "";
+  }
+
+  function renderArenaRow(item) {
+    const organization = item.organization || "";
+    const rankClass = item.rank <= 3 ? " rank-number-" + item.rank : "";
+    const bounds = item.lower != null && item.upper != null
+      ? el("small", {
+        className: "arena-confidence",
+        title: "评分置信区间",
+      }, arenaNumber.format(item.lower) + "–" + arenaNumber.format(item.upper))
+      : null;
+    const row = el("tr", { className: item.rank === 1 ? "arena-leading" : "" },
+      el("td", {}, el("span", { className: "model-rank-number" + rankClass }, String(item.rank))),
+      el("th", { scope: "row" }, el("div", { className: "arena-model" },
+        modelIcon(item, arenaIconUrl(item)),
+        el("div", {}, el("span", { className: "arena-name" }, item.name),
+          el("small", {}, [organization, item.license].filter(Boolean).join(" · "))),
+      )),
+      el("td", { className: "arena-score" }, el("strong", {}, arenaNumber.format(item.score)), bounds),
+      el("td", { className: "arena-sample" }, arenaNumber.format(item.count)),
+    );
+    return row;
+  }
+
+  function renderArenaPage() {
+    const query = get("arenaSearch").value.trim().toLowerCase();
+    const items = state.arenaItems.filter((item) =>
+      item.name.toLowerCase().includes(query) || item.organization.toLowerCase().includes(query));
+    const totalPages = Math.max(1, Math.ceil(items.length / arenaPageSize));
+    state.arenaPage = Math.min(state.arenaPage, totalPages);
+    const offset = (state.arenaPage - 1) * arenaPageSize;
+    get("arenaRows").replaceChildren(...items.slice(offset, offset + arenaPageSize).map(renderArenaRow));
+    get("arenaCount").textContent = query
+      ? `${arenaNumber.format(items.length)} / ${arenaNumber.format(state.arenaItems.length)} 个模型`
+      : `${arenaNumber.format(items.length)} 个模型`;
+    get("arenaEmpty").hidden = Boolean(items.length);
+    get("arenaTable").hidden = !items.length;
+    get("arenaPagination").hidden = totalPages < 2;
+    get("arenaPage").textContent = `第 ${state.arenaPage} / ${totalPages} 页`;
+    get("arenaPrev").disabled = state.arenaPage === 1;
+    get("arenaNext").disabled = state.arenaPage === totalPages;
+  }
+
+  async function loadArenaBoard(board) {
+    arenaRequest?.abort();
+    const request = new AbortController();
+    arenaRequest = request;
+    const metadata = arenaBoards.get(board);
+    const external = board === "alignment";
+    state.arenaBoard = board;
+    state.arenaPage = 1;
+    state.arenaItems = [];
+    get("arenaSearch").value = "";
+    get("arenaSelect").value = board;
+    get("arenaNav").querySelectorAll("[data-board]").forEach((link) => {
+      if (link.dataset.board === board) link.setAttribute("aria-current", "true");
+      else link.removeAttribute("aria-current");
+    });
+    get("arenaTitle").textContent = metadata.label;
+    get("arenaDescription").textContent = metadata.description;
+    get("arenaSource").href = "https://arena.ai/leaderboard";
+    get("arenaSource").hidden = external;
+    get("arenaResults").hidden = true;
+    get("arenaAlignment").hidden = !external;
+    get("arenaCredit").hidden = external;
+    const status = get("arenaStatus");
+    status.textContent = external ? "此榜由 Arena 官网提供。" : "正在加载榜单…";
+    if (external) return;
+    try {
+      const response = await apiFetch(`/api/rankings/models/arena?board=${encodeURIComponent(board)}`, {
+        signal: request.signal,
+      });
+      if (!response.ok) throw new Error("Arena rankings request failed");
+      const data = await response.json();
+      if (request.signal.aborted) return;
+      get("arenaSource").href = data.source_url;
+      if (!data.items.length) {
+        status.textContent = data.update_failed ? "同步暂未成功，可通过 Arena 原榜查看。" : "首次同步后显示榜单。";
+        return;
+      }
+      status.replaceChildren(
+        "官方发布于 ",
+        el("time", { datetime: data.published_at }, data.published_at),
+        data.update_failed ? " · 本次同步失败，正在显示上次成功数据" : "",
+      );
+      const agent = board === "agent";
+      get("arenaScoreLabel").textContent = agent ? "Agent 指数" : "Arena 评分";
+      get("arenaCountLabel").textContent = agent ? "会话数" : "投票数";
+      state.arenaItems = data.items;
+      renderArenaPage();
+      get("arenaResults").hidden = false;
+    } catch {
+      if (!request.signal.aborted) status.textContent = "榜单加载失败，可通过 Arena 原榜查看。";
+    }
+  }
+
+  function initializeArena() {
+    for (const [group, boards] of arenaGroups) {
+      const links = el("div", { className: "arena-nav-group", role: "group", "aria-label": group },
+        el("span", { className: "arena-nav-heading", "aria-hidden": "true" }, group));
+      const options = el("optgroup", { label: group });
+      for (const [board, label] of boards) {
+        const link = el("a", { href: `?tab=models&provider=arena&arena_board=${board}`, "data-board": board }, label);
+        if (board === "alignment") link.append(iconEl("external", 13));
+        link.addEventListener("click", (event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          loadArenaBoard(board);
+          setRankingsUrl("models");
+        });
+        links.append(link);
+        options.append(el("option", { value: board }, label));
+      }
+      get("arenaNav").append(links);
+      get("arenaSelect").append(options);
+    }
+    get("arenaSelect").addEventListener("change", (event) => {
+      loadArenaBoard(event.target.value);
+      setRankingsUrl("models");
+    });
+    get("arenaSearch").addEventListener("input", () => {
+      state.arenaPage = 1;
+      renderArenaPage();
+    });
+    get("arenaPrev").addEventListener("click", () => {
+      state.arenaPage -= 1;
+      renderArenaPage();
+      if (get("arenaPrev").disabled) get("arenaNext").focus();
+    });
+    get("arenaNext").addEventListener("click", () => {
+      state.arenaPage += 1;
+      renderArenaPage();
+      if (get("arenaNext").disabled) get("arenaPrev").focus();
+    });
+  }
+
+  function switchModelProvider(provider) {
+    const arena = provider === "arena";
+    state.provider = provider;
+    get("llmStatsRanks").hidden = arena;
+    get("arenaRanks").hidden = !arena;
+    get("modelIntroDetail").textContent = arena
+      ? "查看文本、代码、图像与视频等 Arena 评测榜单。"
+      : "每日更新，各榜展示前 30 名。";
+    get("modelProviders").querySelectorAll("button").forEach((button) =>
+      button.setAttribute("aria-pressed", String(button.dataset.provider === provider)));
+    if (arena) {
+      modelRequest?.abort();
+      loadArenaBoard(state.arenaBoard);
+    } else {
+      arenaRequest?.abort();
+      loadModelRankings(state.modelBoard);
+    }
+  }
+
   function switchTab(tab, tabs) {
     document.querySelector("#communityRankingsIntro").hidden = tab === "models";
     document.querySelector("#modelRankingsIntro").hidden = tab !== "models";
@@ -496,13 +764,16 @@
     if (tab === "site") loadSite();
     if (tab === "external") { loadExternal(); loadTrends(); }
     if (tab === "creators") loadCreators();
-    if (tab === "models") loadModelRankings(state.modelBoard);
+    if (tab === "models") switchModelProvider(state.provider);
   }
 
   document.addEventListener("DOMContentLoaded", () => {
     const tabs = [...document.querySelectorAll(".rankings-tabs .view-tab")];
     tabs.forEach((btn, index) => {
-      btn.addEventListener("click", () => switchTab(btn.dataset.tab, tabs));
+      btn.addEventListener("click", () => {
+        switchTab(btn.dataset.tab, tabs);
+        setRankingsUrl(btn.dataset.tab);
+      });
       btn.addEventListener("keydown", (event) => {
         const destinations = {
           ArrowLeft: (index + tabs.length - 1) % tabs.length,
@@ -515,6 +786,7 @@
         const next = tabs[destinations[event.key]];
         next.focus();
         switchTab(next.dataset.tab, tabs);
+        setRankingsUrl(next.dataset.tab);
       });
     });
     document.querySelectorAll("#sitePeriods .subtab").forEach((btn) =>
@@ -530,7 +802,17 @@
         loadExternal();
       }));
     document.querySelectorAll("#modelBoards .subtab").forEach((btn) =>
-      btn.addEventListener("click", () => loadModelRankings(btn.dataset.board)));
+      btn.addEventListener("click", () => {
+        loadModelRankings(btn.dataset.board);
+        setRankingsUrl("models");
+      }));
+    get("modelProviders").querySelectorAll("button").forEach((button) =>
+      button.addEventListener("click", () => {
+        if (state.provider === button.dataset.provider) return;
+        switchModelProvider(button.dataset.provider);
+        setRankingsUrl("models");
+      }));
+    initializeArena();
 
     // sync the default period with whichever pill is marked active in HTML
     const activePeriod = document.querySelector("#sitePeriods .subtab.active");
@@ -539,6 +821,8 @@
     const params = new URLSearchParams(location.search);
     const tab = params.get("tab");
     if (params.get("board") === "coding") state.modelBoard = "coding";
+    if (params.get("provider") === "arena") state.provider = "arena";
+    if (arenaBoards.has(params.get("arena_board"))) state.arenaBoard = params.get("arena_board");
     accountStatus = apiFetch("/api/account/me")
       .then((response) => response.json())
       .then((data) => Boolean(data.loggedIn))

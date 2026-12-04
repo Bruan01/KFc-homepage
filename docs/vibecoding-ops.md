@@ -60,6 +60,14 @@ python manage.py crawl_external --source kaiyuanbang  # 只抓开源榜
 .venv/bin/python manage.py crawl_external --source llm_stats
 ```
 
+「大模型榜 → Arena 竞技场」从 Arena 在 Hugging Face 发布的 [公开数据集](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) 同步 12 张榜单，标注官方发布日期与 CC BY 4.0 许可。「对齐指数」提供 Arena 官网和中文镜像入口。
+
+部署脚本在数据迁移后检查是否缺少 Arena 榜单，并尝试首次同步。服务器需要能访问 `datasets-server.huggingface.co`，无需 API Key。之后沿用每日 `crawl_external` 定时任务。单榜失败会记录在 Arena 抓取日志中，页面继续展示该榜上一次成功同步的数据。
+
+```bash
+.venv/bin/python manage.py crawl_external --source arena
+```
+
 ## 积分与热度参数（后台可调）
 
 - 论坛行为积分规则：管理后台「系统设置」或 `SystemSetting` 表，键前缀 `points.forum.*`（发帖 +10/日限 3、评论 +2/日限 10、被赞 +1/日限 50 等）。

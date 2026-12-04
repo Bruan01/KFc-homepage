@@ -16,6 +16,7 @@ from apps.forum.models import ForumImage, ForumTopic
 from apps.forum.services import parse_image_ids
 from apps.points.models import PointAccount
 
+from .arena_leaderboards import ARENA_BOARDS, ARENA_SOURCE
 from .model_leaderboards import BOARD_URLS, LLM_STATS_SOURCE
 from .models import CrawlRun, ExternalProject, ExternalProjectVote, ModelLeaderboardSnapshot
 
@@ -285,7 +286,7 @@ def model_rankings(request):
     board = request.GET.get("board", "overall")
     if board not in BOARD_URLS:
         return json_error("无效的大模型榜单")
-    snapshot = ModelLeaderboardSnapshot.objects.order_by("-crawl_run_id").first()
+    snapshot = ModelLeaderboardSnapshot.objects.filter(crawl_run__source=LLM_STATS_SOURCE).order_by("-crawl_run_id").first()
     last_run = (
         CrawlRun.objects.filter(source=LLM_STATS_SOURCE)
         .exclude(status=CrawlRun.STATUS_RUNNING)
@@ -301,6 +302,34 @@ def model_rankings(request):
         "source_url": BOARD_URLS[board],
         "updated_at": snapshot.captured_at if snapshot else None,
         "update_failed": update_failed,
+    })
+
+
+@require_GET
+def arena_rankings(request):
+    board = request.GET.get("board", "text")
+    if board not in ARENA_BOARDS:
+        return json_error("无效的 Arena 榜单")
+    snapshot = (
+        ModelLeaderboardSnapshot.objects.filter(
+            crawl_run__source=ARENA_SOURCE, **{f"boards__{board}__isnull": False}
+        )
+        .order_by("-crawl_run_id")
+        .first()
+    )
+    last_run_id = (
+        CrawlRun.objects.filter(source=ARENA_SOURCE)
+        .exclude(status=CrawlRun.STATUS_RUNNING)
+        .order_by("-pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+    payload = snapshot.boards[board] if snapshot else {"items": [], "published_at": None}
+    return json_ok({
+        **payload,
+        "source_url": f"https://arena.ai/leaderboard/{ARENA_BOARDS[board][2]}",
+        "updated_at": snapshot.captured_at if snapshot else None,
+        "update_failed": last_run_id is not None and (snapshot is None or snapshot.crawl_run_id < last_run_id),
     })
 
 

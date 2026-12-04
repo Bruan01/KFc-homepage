@@ -81,7 +81,7 @@ class ModelRankingsTests(TestCase):
         pages = _upstream_pages()
         with (
             patch("apps.rankings.services._http_get_text", side_effect=lambda url, **_: pages[url]),
-            patch.dict(CRAWLERS, {"kaiyuanbang": lambda run: 0}),
+            patch.dict(CRAWLERS, {"kaiyuanbang": lambda run: 0, "arena": lambda run: 0}),
         ):
             self.assertEqual(run_crawl(analyze=False)[LLM_STATS_SOURCE]["status"], "success")
             snapshot = ModelLeaderboardSnapshot.objects.get()
