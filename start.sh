@@ -34,6 +34,9 @@ fi
 
 echo "应用 Django migrations..."
 "$PYTHON" manage.py migrate --fake-initial --noinput
+if ! "$PYTHON" manage.py crawl_external --source arena --if-missing; then
+  echo "[WARN] Arena 榜单初始化未完成，请查看输出。"
+fi
 "$PYTHON" manage.py seed_personality_catalog
 
 echo "同步成就与学习内容..."

@@ -89,7 +89,7 @@ class CrawlRun(models.Model):
 
 
 class ModelLeaderboardSnapshot(models.Model):
-    """A complete set of LLM Stats boards from one successful crawl."""
+    """Model boards published by a single crawl run."""
 
     crawl_run = models.OneToOneField(CrawlRun, on_delete=models.CASCADE, primary_key=True)
     captured_at = models.CharField(max_length=40)

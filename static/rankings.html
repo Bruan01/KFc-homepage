@@ -28,7 +28,7 @@
     <link rel="stylesheet" href="/comic-style.css" />
     <link rel="stylesheet" href="/mobile.css" />
   </head>
-  <body class="forum-page">
+  <body class="forum-page rankings-page">
     <header class="forum-header">
       <div class="forum-header-inner">
         <a class="community-brand" href="/" aria-label="KFlow 社区首页">
@@ -111,21 +111,27 @@
       </div>
     </header>
 
-    <section class="community-intro rankings-intro">
-      <div id="communityRankingsIntro">
-        <span class="intro-kicker">LEADERBOARD</span>
-        <h1>谁在 vibe，一眼看清。</h1>
-        <p>全网 vibecoding 项目热榜每日抓取，站内作品热度每小时重算，创作者榜按贡献分实时排序。</p>
-      </div>
-      <div class="model-rankings-intro" id="modelRankingsIntro" hidden>
-        <div class="model-intro-copy">
-          <h1>大模型榜</h1>
-          <p>每日更新，各榜展示前 30 名。</p>
+    <section class="rankings-intro">
+      <div class="rankings-hero">
+        <img class="rankings-hero-art"
+          src="/static/xiaok/rankings-illustration-760.webp"
+          srcset="/static/xiaok/rankings-illustration-760.webp 760w, /static/xiaok/rankings-illustration-1672.webp 1672w"
+          sizes="(max-width: 670px) 72vw, 800px"
+          width="1672" height="941" alt="" decoding="async" fetchpriority="high" />
+        <div class="rankings-hero-copy">
+          <div id="communityRankingsIntro">
+            <h1>社区排行榜</h1>
+            <p>看站内作品、全网项目和社区创作者的排名。</p>
+          </div>
+          <div id="modelRankingsIntro" hidden>
+            <h1>大模型榜</h1>
+            <p id="modelIntroDetail">每日更新，各榜展示前 30 名。</p>
+          </div>
+          <a class="rankings-hero-guide" href="/guide">
+            认识小 K
+            <svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+          </a>
         </div>
-        <a class="model-intro-mascot" href="/guide">
-          <img src="/static/xiaok/desk-portrait-264.webp" alt="" width="264" height="264" loading="lazy" decoding="async" />
-          <span>认识小 K</span>
-        </a>
       </div>
     </section>
 
@@ -164,19 +170,78 @@
       </section>
 
       <section class="rankings-panel" id="panel-models" role="tabpanel" aria-labelledby="tab-models" hidden>
-        <div class="model-rankings-toolbar">
-          <div class="rankings-subtabs" id="modelBoards" role="group" aria-label="大模型榜单">
-            <button type="button" class="subtab active" data-board="overall" aria-pressed="true" aria-controls="modelList">综合榜</button>
-            <button type="button" class="subtab" data-board="coding" aria-pressed="false" aria-controls="modelList">编程榜</button>
-          </div>
-          <p class="model-rankings-meta">
-            <span>数据来源 <a id="modelSource" href="https://llm-stats.com/" target="_blank" rel="noopener noreferrer">LLM Stats</a></span>
-            <span id="modelStatus" role="status"></span>
-          </p>
+        <div class="model-provider-control" id="modelProviders" role="group" aria-label="大模型榜来源">
+          <button type="button" data-provider="llm-stats" aria-pressed="true" aria-controls="llmStatsRanks">LLM Stats</button>
+          <button type="button" data-provider="arena" aria-pressed="false" aria-controls="arenaRanks">Arena 竞技场</button>
         </div>
-        <div class="model-rankings-table" id="modelTable" hidden>
-          <div class="model-rank-columns" id="modelColumns" aria-hidden="true"></div>
-          <ol class="model-rankings-list" id="modelList" aria-label="大模型排名" role="list"></ol>
+        <div id="llmStatsRanks">
+          <div class="model-rankings-toolbar">
+            <div class="rankings-subtabs" id="modelBoards" role="group" aria-label="大模型榜单">
+              <button type="button" class="subtab active" data-board="overall" aria-pressed="true" aria-controls="modelList">综合榜</button>
+              <button type="button" class="subtab" data-board="coding" aria-pressed="false" aria-controls="modelList">编程榜</button>
+            </div>
+            <p class="model-rankings-meta">
+              <span>数据来源 <a id="modelSource" href="https://llm-stats.com/" target="_blank" rel="noopener noreferrer">LLM Stats</a></span>
+              <span id="modelStatus" role="status"></span>
+            </p>
+          </div>
+          <div class="model-rankings-table" id="modelTable" hidden>
+            <div class="model-rank-columns" id="modelColumns" aria-hidden="true"></div>
+            <ol class="model-rankings-list" id="modelList" aria-label="大模型排名" role="list"></ol>
+          </div>
+        </div>
+
+        <div class="arena-layout" id="arenaRanks" hidden>
+          <nav class="arena-nav" id="arenaNav" aria-label="Arena 榜单分类"></nav>
+          <label class="arena-board-picker">
+            <span>选择榜单</span>
+            <select id="arenaSelect"></select>
+          </label>
+          <section class="arena-board" aria-labelledby="arenaTitle">
+            <header class="arena-board-head">
+              <div>
+                <h2 id="arenaTitle">文本对话</h2>
+                <p id="arenaDescription"></p>
+              </div>
+              <a class="arena-source" id="arenaSource" href="https://arena.ai/leaderboard" target="_blank" rel="noopener noreferrer">Arena 原榜</a>
+            </header>
+            <div class="arena-board-main">
+              <p class="arena-status" id="arenaStatus" role="status"></p>
+              <div id="arenaResults" hidden>
+                <div class="arena-tools">
+                  <label class="arena-search">
+                    <span class="arena-sr-only">搜索模型或厂商</span>
+                    <svg class="i" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.1 15.1 5 5"/></svg>
+                    <input id="arenaSearch" type="search" placeholder="搜索模型或厂商" autocomplete="off" />
+                  </label>
+                  <span id="arenaCount" aria-live="polite"></span>
+                </div>
+                <p class="arena-empty" id="arenaEmpty" hidden>没有找到匹配的模型。</p>
+                <table class="arena-table" id="arenaTable" aria-labelledby="arenaTitle">
+                  <thead><tr>
+                    <th scope="col">排名</th>
+                    <th scope="col">模型 / 厂商</th>
+                    <th scope="col" id="arenaScoreLabel">Arena 评分</th>
+                    <th scope="col" id="arenaCountLabel">投票数</th>
+                  </tr></thead>
+                  <tbody id="arenaRows"></tbody>
+                </table>
+                <nav class="arena-pages" id="arenaPagination" aria-label="榜单分页" hidden>
+                  <button type="button" id="arenaPrev">上一页</button>
+                  <span id="arenaPage" aria-live="polite"></span>
+                  <button type="button" id="arenaNext">下一页</button>
+                </nav>
+              </div>
+              <div class="arena-alignment" id="arenaAlignment" hidden>
+                <a class="arena-action" href="https://arena.ai/leaderboard/agent/alignment" target="_blank" rel="noopener noreferrer">查看官方对齐指数</a>
+                <a href="https://arena.atease.dev/alignment/" target="_blank" rel="noopener noreferrer">查看中文镜像</a>
+              </div>
+            </div>
+            <footer class="arena-credit" id="arenaCredit">
+              数据来自 <a href="https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset" target="_blank" rel="noopener noreferrer">Arena Leaderboard Dataset</a>，
+              依据 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> 展示。KFlow 对榜单字段和显示格式做了整理。
+            </footer>
+          </section>
         </div>
       </section>
     </main>

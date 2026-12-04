@@ -245,6 +245,11 @@ log "执行数据库迁移..."
 "$PYTHON" manage.py migrate --fake-initial --noinput
 install_rankings_schedule
 
+log "检查 Arena 榜单首次同步..."
+if ! "$PYTHON" manage.py crawl_external --source arena --if-missing; then
+  log "Arena 榜单初始化未完成，请查看输出。"
+fi
+
 # 先停止 worker，再停止 Web，避免部署期间继续领取新任务。
 stop_group "心映 worker" "manage.py process_personality_jobs" "$PERSONALITY_PID_FILE"
 stop_group "小 K AI 回复进程" "manage.py process_community_ai_jobs" "$COMMUNITY_AI_PID_FILE"

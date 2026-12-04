@@ -11,6 +11,7 @@ import os
 import re
 import ssl
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
@@ -18,6 +19,7 @@ from urllib.request import Request, urlopen
 
 from django.utils import timezone as dj_timezone
 
+from .arena_leaderboards import ARENA_SOURCE, fetch_boards as fetch_arena_boards
 from .model_leaderboards import BOARD_URLS, LLM_STATS_SOURCE, parse_leaderboards
 from .models import CrawlRun, ExternalProject, ModelLeaderboardSnapshot
 
@@ -693,9 +695,25 @@ def crawl_llm_stats(run: CrawlRun) -> int:
     return sum(len(items) for items in boards.values())
 
 
+def crawl_arena(run: CrawlRun) -> int:
+    boards, errors = fetch_arena_boards(partial(_http_get_text, verify_tls=True))
+    if errors:
+        run.message = "; ".join(f"{board}: {error}" for board, error in errors.items())[:2000]
+        if not boards:
+            raise ValueError(run.message)
+        logger.warning("Arena partial update (%s boards synced): %s", len(boards), run.message)
+    ModelLeaderboardSnapshot.objects.create(
+        crawl_run=run,
+        captured_at=dj_timezone.now().isoformat(),
+        boards=boards,
+    )
+    return sum(len(board["items"]) for board in boards.values())
+
+
 CRAWLERS = {
     ExternalProject.SOURCE_KAIYUANBANG: crawl_kaiyuanbang,
     LLM_STATS_SOURCE: crawl_llm_stats,
+    ARENA_SOURCE: crawl_arena,
 }
 
 
@@ -724,7 +742,7 @@ def run_crawl(sources: list[str] | None = None, *, analyze: bool = True) -> dict
 
     project_results = [
         item for source, item in results.items()
-        if source != LLM_STATS_SOURCE and item["status"] == "success"
+        if source not in (LLM_STATS_SOURCE, ARENA_SOURCE) and item["status"] == "success"
     ]
     if analyze and project_results:
         try:
